@@ -58,3 +58,7 @@ table { width:100%; border-collapse:collapse; font-size:.9rem; } th, td { text-a
 .g-node.done { background:var(--ok); border-color:var(--ok); color:#fff; } .g-node.failed { background:var(--bad); border-color:var(--bad); color:#fff; }
 .g-node.repair, .g-node.branch { border:2px dashed var(--accent); color:var(--accent); background:#FFF1EA; }
 @keyframes pulse { 50% { opacity:.45; } }
+.estimate { border:2px solid var(--single); background:#FFFBF0; border-radius:8px; padding:.6rem .9rem; margin:.5rem 0; }
+.est-val { font-size:1.8rem; font-weight:700; }
+.modes { display:flex; gap:.25rem; margin-bottom:1rem; } .modes button { background:transparent; color:var(--muted); border:1px solid var(--line); }
+.modes button.on { background:var(--ink); color:#fff; border-color:var(--ink); }

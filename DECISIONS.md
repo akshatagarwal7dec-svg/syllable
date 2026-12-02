@@ -14,3 +14,10 @@
 - Conflicts tile = lenses where the devil's advocate verdict was weakened or falls (receipt-backed).
 - Search budget reserves each call's max_uses before it starts, so the 50 cap cannot be overshot by parallel calls; extending asks a human via an in-page modal.
 - Runs are saved to localStorage when finished and shown as "Saved run" on the next page open.
+- Step 3b: runs store `mode` and `lensList`; every stage iterates run.lensList. Old saved runs without lensList fall back to the 7 launch lenses.
+- Question-mode lens ids Q1..Qn are assigned by code; S0 must return at least 3 usable lenses (error otherwise) and is truncated to 5.
+- Question mode adds an optional per-finding `estimate {value, range, method}`; code flags ESTIMATE NOT MARKED INFERENCE and ESTIMATE WITHOUT METHOD but never silently changes the model's type.
+- S6 estimate carries an extra `findingRefs` field (not in the spec's shape) so code can drop any estimate that has no method or is not backed by an INFERENCE finding.
+- Proxy rule is added to prompts only in question mode, so launch-mode prompts are byte-for-byte what they were.
+- HTML `required` attributes were removed from the launch fields (hidden question fields would block the form); required fields are checked in main.js for both modes.
+- Question-mode cost modal says up to ~40 searches / about $1-2 (3-5 lenses), still with the hard cap of 50.

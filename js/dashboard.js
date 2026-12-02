@@ -1,5 +1,5 @@
 // Renders a Run object. DOM nodes only (no innerHTML), so model text can never inject markup.
-import { LENSES } from "./prompts.js";
+import { lensesOf } from "./prompts.js";
 import { activeOptions } from "./scoring.js";
 
 function el(tag, cls, text) {
@@ -130,7 +130,7 @@ function optionCard(option, ctx, rank, isRepair) {
   return card;
 }
 
-const CALL_CLASS = { GO: "verified", WAIT: "single", PIVOT: "unverified" };
+const CALL_CLASS = { GO: "verified", WAIT: "single", PIVOT: "unverified", ANSWERED: "verified", PARTIAL: "single", "NOT FOUND": "unverified" };
 
 export function renderRun(run, root, label = "Live run") {
   root.replaceChildren();
@@ -147,8 +147,21 @@ export function renderRun(run, root, label = "Live run") {
   } else {
     hero.append(el("div", "muted", "Verdict pending..."));
   }
-  hero.append(el("h2", "", run.input.name));
-  hero.append(el("p", "muted", `${run.input.description} · ${run.input.country}`));
+  const isQ = run.mode === "question";
+  if (isQ && run.verdict) {
+    const est = run.verdict.estimate;
+    const box = el("div", "estimate");
+    if (est) {
+      box.append(el("div", "small", "ESTIMATE · INFERENCE, NOT A FACT"));
+      box.append(el("div", "est-val", est.value));
+      if (est.range) box.append(el("div", "muted", `Range: ${est.range}`));
+      box.append(el("div", "small", `Method: ${est.method}`));
+      est.findingRefs.forEach((r) => box.append(chip(r, "type")));
+    } else box.append(el("div", "muted", "No estimate: nothing backs one."));
+    hero.append(box);
+  }
+  hero.append(el("h2", "", isQ ? run.input.question : run.input.name));
+  hero.append(el("p", "muted", isQ ? [run.input.context, run.input.decision && `Decision: ${run.input.decision}`].filter(Boolean).join(" · ") : `${run.input.description} · ${run.input.country}`));
   root.append(hero);
 
   // stat tiles
@@ -180,8 +193,9 @@ export function renderRun(run, root, label = "Live run") {
   }
 
   // lens sections
-  LENSES.forEach((lens, i) => {
+  lensesOf(run).forEach((lens, i) => {
     const L = run.lenses[lens.id];
+    if (!L) return;
     const byId = new Map(run.ledger.filter((e) => e.lens === lens.id).map((e) => [e.id, e]));
     const ctx = { L, byId, sources: run.sources };
     const sec = el("section", "lens");
@@ -190,7 +204,8 @@ export function renderRun(run, root, label = "Live run") {
     if (L.status === "failed") h.append(chip("failed", "unverified"));
     if (L.status === "contested") h.append(chip("CONTESTED", "unverified"));
     sec.append(h);
-    if (run.scope?.lensQuestions?.[lens.id]) sec.append(el("p", "muted small", run.scope.lensQuestions[lens.id]));
+    const lq = lens.question || run.scope?.lensQuestions?.[lens.id];
+    if (lq) sec.append(el("p", "muted small", lq));
     if (L.note) sec.append(el("p", "err", L.note));
     if (L.repair?.note) sec.append(el("p", "err small", L.repair.note));
     if (L.devil && L.repair) sec.append(devilAcc(L, byId, run.sources));
@@ -230,8 +245,9 @@ export function renderRun(run, root, label = "Live run") {
     }
   }
   const unv = [...(run.verdict?.unverified || [])];
-  for (const lens of LENSES) {
+  for (const lens of lensesOf(run)) {
     const L = run.lenses[lens.id];
+    if (!L) continue;
     L.notFound?.forEach((x) => unv.push(`${lens.name}: not found: ${x}`));
     if (L.status === "failed") unv.push(`${lens.name}: lens failed (${L.note || "unknown reason"})`);
     if (L.status === "contested") unv.push(`${lens.name}: contested after devil's advocate and repair`);
@@ -251,7 +267,8 @@ export function renderReceipts(run, root) {
   root.replaceChildren();
   const rows = new Map();
   const lb = new Set();
-  for (const lens of LENSES) {
+  for (const lens of lensesOf(run)) {
+    if (!run.lenses[lens.id]) continue;
     for (const o of activeOptions(run.lenses[lens.id])) {
       (o.loadBearing || []).forEach((d) => lb.add(d));
       for (const c of o.claims) for (const d of c.domains || []) rows.set(d, (rows.get(d) || 0) + 1);

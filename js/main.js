@@ -14,6 +14,7 @@ const dlBtn = $("download");
 let current = null; // the Run being shown
 let label = "Live run";
 let tab = "dashboard";
+let mode = "launch";
 
 // ----- modal (in-page, never window.confirm) -----
 function askModal({ title, body, yes, no }) {
@@ -85,23 +86,34 @@ function loadSaved() {
   }
 }
 
+function setMode(m) {
+  mode = m;
+  for (const b of document.querySelectorAll(".modes button")) b.classList.toggle("on", b.dataset.mode === m);
+  $("fields-launch").hidden = m !== "launch";
+  $("fields-question").hidden = m !== "question";
+}
+for (const b of document.querySelectorAll(".modes button")) b.onclick = () => setMode(b.dataset.mode);
+
 function readInput() {
   const v = (id) => $(id).value.trim();
-  return { name: v("name"), description: v("description"), country: v("country") || "India", price: v("price"), budget: v("budget") };
+  if (mode === "question") return { mode: "question", question: v("question"), context: v("qcontext"), decision: v("qdecision") };
+  return { mode: "launch", name: v("name"), description: v("description"), country: v("country") || "India", price: v("price"), budget: v("budget") };
 }
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   errEl.textContent = "";
   const input = readInput();
-  if (!input.name || !input.description) {
-    errEl.textContent = "Product name and description are required.";
+  if (input.mode === "question" ? !input.question : !input.name || !input.description) {
+    errEl.textContent = input.mode === "question" ? "The question is required." : "Product name and description are required.";
     return;
   }
   // human-in-the-loop: nothing is spent until the user confirms
   const ok = await askModal({
     title: "Confirm live run",
-    body: "This run makes real, paid API calls: up to ~50 web searches (hard cap 50, it asks before going further) plus about 50 model calls, about $1–3. Nothing is spent until you confirm.",
+    body: input.mode === "question"
+      ? "This run makes real, paid API calls: up to ~40 web searches (hard cap 50, it asks before going further) plus about 40 model calls, about $1–2. Nothing is spent until you confirm."
+      : "This run makes real, paid API calls: up to ~50 web searches (hard cap 50, it asks before going further) plus about 50 model calls, about $1–3. Nothing is spent until you confirm.",
     yes: "Spend and run",
     no: "Cancel",
   });

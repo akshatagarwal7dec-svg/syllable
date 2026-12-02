@@ -88,6 +88,21 @@ export function checkOption(option, ledger, lens, now = Date.now()) {
   }
   numberFlags.forEach((f) => flags.add(f));
 
+  // question mode: an estimate must be INFERENCE and must state its method (never present an estimate as FACT)
+  let estimate = null;
+  if (option?.estimate && typeof option.estimate === "object") {
+    estimate = {
+      value: String(option.estimate.value ?? "").trim(),
+      range: String(option.estimate.range ?? "").trim(),
+      method: String(option.estimate.method ?? "").trim(),
+    };
+    if (!estimate.value) estimate = null;
+    else {
+      if (type !== "INFERENCE") flags.add("ESTIMATE NOT MARKED INFERENCE");
+      if (!estimate.method) flags.add("ESTIMATE WITHOUT METHOD");
+    }
+  }
+
   const incomplete = conditions.length === 0 || breaksIf.length === 0;
   if (incomplete) flags.add("INCOMPLETE");
 
@@ -100,6 +115,7 @@ export function checkOption(option, ledger, lens, now = Date.now()) {
     breaksIf,
     numbers,
     numberFlags,
+    estimate,
     incomplete,
     flags: [...flags],
   };

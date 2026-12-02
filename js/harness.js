@@ -1,7 +1,7 @@
 // Orchestrator. S0 scope, S1 research, S1b ledger, S1c structure, S2 check, S2b support, S3 source tags,
 // S4 devil's advocate, S4b repair, S5 scoring, S6 verdict. Every model call does one narrow job.
 import {
-  MODELS, LENSES, scopePrompt, researchPrompt, structurePrompt, supportPrompt, tagPrompt,
+  MODELS, LENSES, scopePrompt, scopeQuestionPrompt, verdictQuestionPrompt, researchPrompt, structurePrompt, supportPrompt, tagPrompt,
   devilSearchPrompt, devilStructurePrompt, verdictPrompt,
 } from "./prompts.js";
 import { buildEvidence } from "./ledger.js";
@@ -130,7 +130,9 @@ export async function runResearch(input, hooks = {}) {
   const run = {
     id: "run-" + Date.now().toString(36),
     createdAt: iso(),
+    mode: input.mode === "question" ? "question" : "launch",
     input,
+    lensList: [],
     scope: null,
     ledger: [],
     lenses: {},
@@ -140,7 +142,7 @@ export async function runResearch(input, hooks = {}) {
     graph: [],
   };
   const update = () => notify(run);
-  for (const l of LENSES) run.lenses[l.id] = { options: [], devil: null, repair: null, status: "pending", notFound: [], note: "" };
+  let lensList = [];
 
   // ----- graph -----
   const addNode = (id, stage, lens, status = "queued") => {
@@ -158,13 +160,6 @@ export async function runResearch(input, hooks = {}) {
     for (const n of run.graph) if (n.lens === lensId && n.status === "queued") { n.status = "failed"; n.endedAt = iso(); }
   };
   addNode("scope", "Scope", "");
-  for (const l of LENSES) {
-    addNode(`${l.id}-research`, "Research", l.id);
-    addNode(`${l.id}-ledger`, "Ledger", l.id);
-    addNode(`${l.id}-check`, "Check", l.id);
-    addNode(`${l.id}-devil`, "Devil", l.id);
-    addNode(`${l.id}-score`, "Score", l.id);
-  }
   addNode("verdict", "Verdict", "");
 
   // ----- search budget guardrail (hard cap, asks a human before going further) -----
@@ -282,26 +277,47 @@ export async function runResearch(input, hooks = {}) {
   }
 
   // ===== S0 scope =====
-  trace("S0 scope: asking Sonnet for assumptions and one question per lens");
+  const isQuestion = run.mode === "question";
+  trace(isQuestion ? "S0 scope: asking Sonnet to split the question into 3-5 lenses" : "S0 scope: asking Sonnet for assumptions and one question per lens");
   setNode("scope", "running");
   let scope;
   try {
-    scope = await jsonCall({ model: MODELS.sonnet, ...scopePrompt(input), max_tokens: 1500 }, trace, "S0");
-    const missing = LENSES.filter((l) => !scope?.lensQuestions?.[l.id]);
-    if (missing.length) throw new Error(`S0 scope did not return questions for: ${missing.map((l) => l.id).join(", ")}`);
+    if (isQuestion) {
+      const out = await jsonCall({ model: MODELS.sonnet, ...scopeQuestionPrompt(input), max_tokens: 1500 }, trace, "S0");
+      const raw = (Array.isArray(out?.lenses) ? out.lenses : []).filter((l) => l && String(l.question || "").trim());
+      if (raw.length < 3) throw new Error(`S0 scope returned ${raw.length} usable lenses; 3 to 5 are required`);
+      // ids are assigned by code (Q1..Qn), never by the model; max 5 lenses
+      lensList = raw.slice(0, 5).map((l, i) => ({ id: `Q${i + 1}`, name: String(l.title || `Lens ${i + 1}`), asks: String(l.question), question: String(l.question) }));
+      scope = { mode: "question", question: input.question, context: input.context || "", decision: input.decision || "", assumptions: out?.assumptions };
+    } else {
+      scope = await jsonCall({ model: MODELS.sonnet, ...scopePrompt(input), max_tokens: 1500 }, trace, "S0");
+      const missing = LENSES.filter((l) => !scope?.lensQuestions?.[l.id]);
+      if (missing.length) throw new Error(`S0 scope did not return questions for: ${missing.map((l) => l.id).join(", ")}`);
+      scope.mode = "launch";
+      lensList = LENSES.map((l) => ({ ...l, question: scope.lensQuestions[l.id] }));
+    }
   } catch (e) {
     setNode("scope", "failed", true);
     throw e;
   }
   if (!Array.isArray(scope.assumptions)) scope.assumptions = [];
   run.scope = scope;
+  run.lensList = lensList;
+  for (const l of lensList) {
+    run.lenses[l.id] = { options: [], devil: null, repair: null, status: "pending", notFound: [], note: "" };
+    addNode(`${l.id}-research`, "Research", l.id);
+    addNode(`${l.id}-ledger`, "Ledger", l.id);
+    addNode(`${l.id}-check`, "Check", l.id);
+    addNode(`${l.id}-devil`, "Devil", l.id);
+    addNode(`${l.id}-score`, "Score", l.id);
+  }
   setNode("scope", "done", true);
-  trace(`S0 done: ${scope.assumptions.length} assumptions`);
+  trace(`S0 done: ${scope.assumptions.length} assumptions, ${lensList.length} lenses`);
 
   // ===== Phase A: S1, S1b, S1c, S2, S2b per lens =====
   const phaseA = (lens) => async () => {
     const L = run.lenses[lens.id];
-    const question = scope.lensQuestions[lens.id];
+    const question = lens.question;
     try {
       L.status = "running";
       setNode(`${lens.id}-research`, "running");
@@ -354,7 +370,7 @@ export async function runResearch(input, hooks = {}) {
     run.stats = computeStats(run);
     update();
   };
-  await pool(LENSES.map(phaseA), MAX_IN_FLIGHT);
+  await pool(lensList.map(phaseA), MAX_IN_FLIGHT);
 
   // ===== S3 source tags =====
   trace("S3 source tags");
@@ -365,7 +381,7 @@ export async function runResearch(input, hooks = {}) {
   const phaseC = (lens) => async () => {
     const L = run.lenses[lens.id];
     if (L.status !== "ok") return;
-    const question = scope.lensQuestions[lens.id];
+    const question = lens.question;
     const ledgerOf = () => run.ledger.filter((e) => e.lens === lens.id);
     setNode(`${lens.id}-devil`, "running");
     try {
@@ -448,11 +464,11 @@ export async function runResearch(input, hooks = {}) {
     run.stats = computeStats(run);
     update();
   };
-  await pool(LENSES.map(phaseC), MAX_IN_FLIGHT);
+  await pool(lensList.map(phaseC), MAX_IN_FLIGHT);
 
   // ===== S5 scoring + single-point-of-failure (code) =====
   trace("S5 scoring (code)");
-  for (const lens of LENSES) {
+  for (const lens of lensList) {
     const L = run.lenses[lens.id];
     if (L.options.length) {
       setNode(`${lens.id}-score`, "running");
@@ -469,7 +485,8 @@ export async function runResearch(input, hooks = {}) {
   try {
     const findings = {};
     const refs = new Set();
-    for (const lens of LENSES) {
+    const refType = new Map();
+    for (const lens of lensList) {
       const L = run.lenses[lens.id];
       findings[lens.id] = {
         lens: lens.name,
@@ -480,6 +497,7 @@ export async function runResearch(input, hooks = {}) {
         options: activeOptions(L).map((o, i) => {
           const ref = `${lens.id}-O${i + 1}`;
           refs.add(ref);
+          refType.set(ref, o.type);
           const count = (s) => o.claims.filter((c) => c.status === s).length;
           return {
             ref,
@@ -492,12 +510,15 @@ export async function runResearch(input, hooks = {}) {
             claims: { verified: count("VERIFIED"), singleSource: count("SINGLE-SOURCE"), unverified: o.claims.length - count("VERIFIED") - count("SINGLE-SOURCE") },
             flags: o.flags,
             loadBearingSources: o.loadBearing || [],
+            ...(isQuestion ? { estimate: o.estimate } : {}),
           };
         }),
       };
     }
-    const v = await jsonCall({ model: MODELS.sonnet, ...verdictPrompt(input, scope, findings), max_tokens: 2000 }, trace, "S6");
-    if (!["GO", "WAIT", "PIVOT"].includes(v?.call)) throw new Error("verdict call was not GO, WAIT or PIVOT");
+    const calls = isQuestion ? ["ANSWERED", "PARTIAL", "NOT FOUND"] : ["GO", "WAIT", "PIVOT"];
+    const vp = isQuestion ? verdictQuestionPrompt(input, scope, findings) : verdictPrompt(input, scope, findings);
+    const v = await jsonCall({ model: MODELS.sonnet, ...vp, max_tokens: 2000 }, trace, "S6");
+    if (!calls.includes(v?.call)) throw new Error(`verdict call was not ${calls.join(", ")}`);
     const clean = (arr) =>
       (Array.isArray(arr) ? arr : []).map((x) => {
         const given = Array.isArray(x?.findingRefs) ? x.findingRefs.map(String) : [];
@@ -512,6 +533,20 @@ export async function runResearch(input, hooks = {}) {
       tripwires: clean(v.tripwires),
       unverified: Array.isArray(v.unverified) ? v.unverified.map(String) : [],
     };
+    if (isQuestion) {
+      // an estimate survives only if it states a method and is backed by at least one INFERENCE finding
+      let est = null;
+      const e = v.estimate;
+      if (e && typeof e === "object" && String(e.value ?? "").trim()) {
+        const given = Array.isArray(e.findingRefs) ? e.findingRefs.map(String) : [];
+        const kept = given.filter((r) => refs.has(r));
+        const hasMethod = String(e.method ?? "").trim();
+        const backed = kept.some((r) => refType.get(r) === "INFERENCE");
+        if (hasMethod && backed) est = { value: String(e.value), range: String(e.range ?? ""), method: String(e.method), findingRefs: kept };
+        else trace("S6: dropped the estimate (no method, or not backed by an INFERENCE finding)");
+      }
+      run.verdict.estimate = est;
+    }
     setNode("verdict", "done", true);
     trace(`S6 verdict: ${run.verdict.call}`);
   } catch (e) {

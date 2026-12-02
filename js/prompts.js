@@ -20,6 +20,19 @@ const RULES = `Rules you must follow:
 
 const JSON_ONLY = "Output only the JSON asked for, with no prose around it and no code fences.";
 
+const PROXY_RULE = `Proxy rule: if direct data is not found, say so explicitly in "not found". A proxy estimate is allowed only as type INFERENCE, built from verified evidence, with the method stated in one line, plus conditions and breaksIf. Never present an estimate as a FACT.`;
+
+const isQ = (scope) => scope?.mode === "question";
+const rules = (scope) => (isQ(scope) ? `${RULES}\n- ${PROXY_RULE}` : RULES);
+
+// what is being researched, in one block (launch product or free question)
+function subjectLine(scope) {
+  if (isQ(scope)) {
+    return `Research question: ${scope.question}\nContext: ${scope.context || "not given"}\nDecision it informs: ${scope.decision || "not given"}`;
+  }
+  return `Product: ${scope.product} (${scope.category}) for the ${scope.market} market.`;
+}
+
 function formBlock(input) {
   return [
     `Product: ${input.name}`,
@@ -51,8 +64,8 @@ Return this JSON:
 // ---------- S1 Advocate research (web search) ----------
 export function researchPrompt(scope, lens, question, extra = "") {
   return {
-    system: `You are a launch researcher with a web search tool. ${RULES}`,
-    user: `Product: ${scope.product} (${scope.category}) for the ${scope.market} market.
+    system: `You are a ${isQ(scope) ? "researcher" : "launch researcher"} with a web search tool. ${rules(scope)}`,
+    user: `${subjectLine(scope)}
 Assumptions: ${(scope.assumptions || []).join("; ") || "none stated"}
 
 Lens: ${lens.name}. ${lens.asks}
@@ -70,27 +83,28 @@ export function structurePrompt(scope, lens, question, evidence) {
     sources: e.citations.map((c) => ({ domain: c.domain, cited_text: c.cited_text })),
   }));
   return {
-    system: `You structure research evidence into options. ${RULES}\n${JSON_ONLY}`,
-    user: `Product: ${scope.product} (${scope.category}) for the ${scope.market} market.
+    system: `You structure research evidence into options. ${rules(scope)}\n${JSON_ONLY}`,
+    user: `${subjectLine(scope)}
 Lens ${lens.id}: ${lens.name}. ${lens.asks}
 Question: ${question}
 
 Evidence (use only this):
 ${JSON.stringify(items, null, 1)}
 
-Produce exactly 3 options, or fewer if the evidence does not support 3 (then say what is missing in "notFound").
+${isQ(scope) ? 'Produce 1 to 3 findings (do not pad to 3; fewer is fine when the evidence is thin). Say what could not be found in "notFound".' : 'Produce exactly 3 options, or fewer if the evidence does not support 3 (then say what is missing in "notFound").'}
 - Every claim must list evidenceIds taken from the evidence above.
 - type: FACT = measured or official data; BELIEF = what customers or commentators say; INFERENCE = your reasoning from the evidence (still list the evidenceIds of its inputs).
 - "conditions" (holds if ...) and "breaksIf" (fails if ...) are mandatory and must be specific.
 - "numbers" may contain key figures only if each one appears in a cited_text above; otherwise leave it empty.
-- No protected traits (gender, caste, religion, race, age, disability) in any segment or option.
+- No protected traits (gender, caste, religion, race, age, disability) in any segment or option.${isQ(scope) ? `\n- "estimate" is allowed only on an INFERENCE finding, built from the verified evidence above; otherwise null. Never put an estimate on a FACT.` : ""}
 
 Return this JSON:
 {"lens":"${lens.id}","options":[
   {"title":"", "summary":"1-2 lines", "type":"FACT|BELIEF|INFERENCE",
    "claims":[{"text":"", "evidenceIds":["${lens.id}-E1"]}],
    "conditions":["holds if ..."], "breaksIf":["fails if ..."],
-   "numbers":{"key figure name":"value as written in the source"}}],
+   "numbers":{"key figure name":"value as written in the source"}${isQ(scope) ? `,
+   "estimate":null or {"value":"","range":"","method":"one line: how it is built from the evidence"}` : ""}}],
  "notFound":["what could not be found"]}`,
   };
 }
@@ -126,8 +140,8 @@ Return this JSON:
 // ---------- S4 Devil's advocate ----------
 export function devilSearchPrompt(scope, lens, option) {
   return {
-    system: `You are a devil's advocate with a web search tool. Your job is to find evidence AGAINST the option given. ${RULES}`,
-    user: `Product: ${scope.product} (${scope.category}) for the ${scope.market} market.
+    system: `You are a devil's advocate with a web search tool. Your job is to find evidence AGAINST the option given. ${rules(scope)}`,
+    user: `${subjectLine(scope)}
 Lens: ${lens.name}.
 
 Option under attack: ${option.title}
@@ -145,8 +159,9 @@ export function devilStructurePrompt(scope, lens, option, evidence) {
     sources: e.citations.map((c) => ({ domain: c.domain, cited_text: c.cited_text })),
   }));
   return {
-    system: `You judge whether an option survives the case against it. ${RULES}\n${JSON_ONLY}`,
-    user: `Product: ${scope.product} for the ${scope.market} market. Lens: ${lens.name}.
+    system: `You judge whether an option survives the case against it. ${rules(scope)}\n${JSON_ONLY}`,
+    user: `${subjectLine(scope)}
+Lens: ${lens.name}.
 Option: ${option.title}: ${option.summary}
 It holds if: ${option.conditions.join("; ")}
 It breaks if: ${option.breaksIf.join("; ")}
@@ -179,4 +194,47 @@ Return this JSON:
  "tripwires":[{"text":"if X happens, revisit Y","findingRefs":[]}],
  "unverified":["things we could not verify"]}`,
   };
+}
+
+// ---------- Question mode ----------
+export function scopeQuestionPrompt(input) {
+  return {
+    system: `You scope a research question into sub-questions. ${RULES}\n- ${PROXY_RULE}\n${JSON_ONLY}`,
+    user: `Research question: ${input.question}
+Context: ${input.context || "not given"}
+Decision it informs: ${input.decision || "not given"}
+
+Split this into 3 to 5 research lenses (never more than 5). Each lens is a distinct, specific, searchable sub-question that needs its own research. Together they should let someone answer the main question, including a lens for where direct data may be missing and which proxies could stand in. List every assumption you are making explicitly. Do not state any fact or number that is not in the input above.
+
+Return this JSON:
+{"assumptions":["explicit assumption"],
+ "lenses":[{"title":"short name","question":"specific searchable sub-question"}]}`,
+  };
+}
+
+export function verdictQuestionPrompt(input, scope, findings) {
+  return {
+    system: `You give an answer status from scored findings only. ${rules(scope)}\n${JSON_ONLY}`,
+    user: `Research question: ${input.question}
+Context: ${input.context || "not given"}. Decision it informs: ${input.decision || "not given"}
+Assumptions: ${(scope.assumptions || []).join("; ") || "none"}
+
+Scored findings (the only facts you may use; confidence is 0-100):
+${JSON.stringify(findings, null, 1)}
+
+Give a call: ANSWERED (verified direct data answers the question), PARTIAL (only part of it, or only a proxy/inference), or NOT FOUND (nothing usable). Be honest about contested lenses, low confidence, load-bearing sources and what is unverified.
+"estimate" must be null unless an INFERENCE finding gives a proxy estimate; then copy its value and range, state the method in one line, and list that finding's ref in findingRefs. Never invent a number that is not in the findings. nextActions and tripwires reference findings by ref (e.g. "Q2-O1"); a tripwire is "if X happens, revisit Y".
+
+Return this JSON:
+{"call":"ANSWERED|PARTIAL|NOT FOUND","headline":"one line",
+ "estimate":null or {"value":"","range":"","method":"","findingRefs":["Q1-O1"]},
+ "nextActions":[{"text":"","findingRefs":["Q1-O1"]}],
+ "tripwires":[{"text":"if X happens, revisit Y","findingRefs":[]}],
+ "unverified":["things we could not verify"]}`,
+  };
+}
+
+// lens list for a run (old saved runs have no lensList and used the 7 launch lenses)
+export function lensesOf(run) {
+  return run.lensList ?? LENSES;
 }

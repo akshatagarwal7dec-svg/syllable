@@ -14,12 +14,23 @@
 
   <main>
     <form id="form">
-      <label>Product name *<input id="name" required placeholder="e.g. handmade soy candles"></label>
-      <label>Product description * (1–3 lines)<textarea id="description" rows="3" required></textarea></label>
-      <label>Target market country *<input id="country" value="India" required></label>
-      <div class="row">
-        <label>Price idea (optional)<input id="price"></label>
-        <label>Monthly marketing budget (optional)<input id="budget"></label>
+      <div class="modes" role="group" aria-label="Mode">
+        <button type="button" class="on" data-mode="launch">Launch a product</button>
+        <button type="button" data-mode="question">Research a question</button>
+      </div>
+      <div id="fields-launch">
+        <label>Product name *<input id="name" placeholder="e.g. handmade soy candles"></label>
+        <label>Product description * (1–3 lines)<textarea id="description" rows="3"></textarea></label>
+        <label>Target market country *<input id="country" value="India"></label>
+        <div class="row">
+          <label>Price idea (optional)<input id="price"></label>
+          <label>Monthly marketing budget (optional)<input id="budget"></label>
+        </div>
+      </div>
+      <div id="fields-question" hidden>
+        <label>Question *<textarea id="question" rows="3" placeholder="e.g. What share of urban Indian households buy scented candles?"></textarea></label>
+        <label>Context / country (optional)<input id="qcontext"></label>
+        <label>What decision will this inform? (optional)<input id="qdecision"></label>
       </div>
       <button id="run" type="submit">Run live</button>
       <button id="download" type="button" class="ghost" hidden>Download JSON</button>
