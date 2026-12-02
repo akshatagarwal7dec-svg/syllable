@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+  <title>Launch Receipts · Privacy</title>
+</head>
+<body>
+  <header>
+    <h1>Privacy</h1>
+    <p><a href="/">Back to the app</a></p>
+  </header>
+  <main>
+    <h3>What is sent where</h3>
+    <ul class="ruled">
+      <li>The text you type (product, description, country, price idea, budget, or your question and decision) is sent to Anthropic's API, through a small function on this site, so that Claude can write the research plan.</li>
+      <li>The web searches Claude runs, and the pages and quotes it finds, stay inside that same request to Anthropic's API.</li>
+      <li>Search words for background research are sent to the Wikipedia and OpenAlex public APIs through a function on this site.</li>
+      <li>The site is hosted on Vercel, which handles the requests needed to serve it.</li>
+    </ul>
+    <h3>What is stored</h3>
+    <ul class="ruled">
+      <li>Nothing is stored on our server. There is no database, no account and no login.</li>
+      <li>A finished run is saved only in your own browser (localStorage) so you can see it again. Clear your browser data to remove it. You can also download a run as a JSON file.</li>
+      <li>The API key stays on the server and is never sent to your browser.</li>
+      <li>This site sets no cookies and has no analytics or advertising.</li>
+    </ul>
+    <h3>Please do not enter</h3>
+    <p>Do not type personal data about other people, passwords, or anything confidential. This is a demo.</p>
+  </main>
+  <footer class="muted small"><a href="/terms.html">Terms</a><a href="/">Home</a></footer>
+</body>
+</html>

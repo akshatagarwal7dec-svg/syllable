@@ -1,6 +1,6 @@
 // UI wiring: input form, modal confirmations, tabs, trace log, save/load/download.
 import { runResearch } from "./harness.js";
-import { renderRun, renderReceipts } from "./dashboard.js";
+import { renderRun, renderReceipts, renderStrip } from "./dashboard.js";
 import { renderGraph } from "./graph.js";
 
 const KEY = "launchReceipts.lastRun";
@@ -10,6 +10,8 @@ const runBtn = $("run");
 const traceEl = $("trace");
 const errEl = $("error");
 const dlBtn = $("download");
+const stripEl = $("run-strip");
+let running = false;
 
 let current = null; // the Run being shown
 let label = "Live run";
@@ -140,6 +142,7 @@ form.addEventListener("submit", async (e) => {
 
 async function start(input) {
   runBtn.disabled = true;
+  running = true;
   dlBtn.hidden = true;
   traceEl.replaceChildren();
   errEl.textContent = "";
@@ -152,6 +155,10 @@ async function start(input) {
       update: (r) => {
         current = r;
         renderActive();
+        if (running) {
+          stripEl.hidden = false;
+          renderStrip(r, stripEl);
+        }
       },
       confirmMore: (used) =>
         askModal({
@@ -170,7 +177,30 @@ async function start(input) {
     trace("RUN FAILED: " + e.message);
   } finally {
     runBtn.disabled = false;
+    running = false;
+    stripEl.hidden = true;
   }
+}
+
+// empty state: two examples that fill the form
+for (const b of document.querySelectorAll(".example")) {
+  b.onclick = () => {
+    if (b.dataset.example === "launch") {
+      setMode("launch");
+      $("name").value = "handmade soy candles";
+      $("description").value = "Handmade soy candles";
+      $("country").value = "India";
+      $("price").value = "";
+      $("budget").value = "";
+      $("name").focus();
+    } else {
+      setMode("question");
+      $("question").value = "What share of people in tier-3 Indian cities visit cafes regularly?";
+      $("qcontext").value = "";
+      $("qdecision").value = "Should I open a cafe in a tier-3 city?";
+      $("question").focus();
+    }
+  };
 }
 
 loadSaved();

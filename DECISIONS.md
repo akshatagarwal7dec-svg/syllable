@@ -33,3 +33,8 @@
 - Empty research (L5 in live run 1): the saved run only shows 4 searches and no cited blocks, so the exact cause is unproven. Now: the research prompt says to report only what pages say (no calculations/opinions), S0 questions are limited to one focused question of <= 30 words, empty research is retried once with a nudge, and the lens note records a diagnostic (stop_reason, text blocks with citations, search results, search error codes).
 - S6 prompts now list the valid finding IDs, give an example, and forbid bare lens IDs; code still drops invalid refs.
 - debug/ is in .gitignore and never committed.
+- UI pass "The Research Desk": presentation only. No change to harness.js, prompts.js, scoring.js, checker.js, ledger.js, data shapes or any element ID used by main.js. The devil's advocate is now a lens-level block (For / verdict / Against) instead of living inside the top card.
+- The live strip shows searches as "n / 50" and switches to "(budget extended)" once past 50, because the extended cap is not stored in the run. Stage names under "Check" cover S1c, S2 and S2b together.
+- Graph hover text names the model per stage from a fixed pipeline map (it does not read the model from the run); durations come from the node timestamps.
+- Evidence map columns use claim.domains from active options only; source mix counts every citation in the ledger (advocate, devil and repair) by the domain's incentive tag, untagged as unknown.
+- Empty-state launch example fills the description with "Handmade soy candles" (the user can edit it); the question example leaves context empty.
