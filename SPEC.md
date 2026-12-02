@@ -146,6 +146,15 @@ Input: the form. Output JSON:
 ```
 Every assumption must be explicit (no "all else equal").
 
+### S0b · Coverage check (Sonnet, no tools, both modes, right after S0)
+Purpose: make sure the lens list covers the whole decision, not only what S0 thought of. Input: the question or product, the decision it informs, and S0's lens list (titles + questions). Checklist of decision dimensions: **demand; customers & preferences (by need, occasion or behaviour, never identity); offering (menu, product, features); pricing; experience/format (ambience, store format, packaging); location/channel; unit economics/break-even; marketing; risks & licences/regulation.** Output JSON:
+```json
+{"covered":["dimension"], "added":[{"id":"","title":"","question":"","dimension":""}]}
+```
+Code merges `added` into `run.lensList`: ids are assigned by code (never the model's), each added lens gets `addedBy:"coverage"` and its `dimension`. Limits: **question mode max 8 lenses in total; launch mode keeps its 7 and may add at most 1.** Extra lenses beyond the limit are dropped and logged. If S0b fails, the run continues with S0's lenses and the failure is shown (never faked). `run.coverage = {covered, added:[ids], error?}`.
+
+**Concrete-answer rule** (offering, pricing and format lenses, including L5): each option must be concrete: named items or features, prices in local currency, and the evidence-based reason. Any price must appear in a cited_text (the existing number check) or be type INFERENCE with a one-line method (`estimate`). Preferences must come from evidence about the chosen market, never stereotypes about religion, caste, gender or similar traits.
+
 ### S1 · Advocate research (Sonnet + web_search, max_uses 4, one call per lens)
 Prompt: research the lens question for this product and market. Write short factual paragraphs, one point per paragraph, citing sources. Separate what is measured data from what customers or commentators believe. Say "not found" when you cannot find something.
 
@@ -280,7 +289,7 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
 1. Hero: call badge (GO / WAIT / PIVOT in launch mode; ANSWERED / PARTIAL / NOT FOUND in question mode, plus the labelled estimate with its range and method when there is one), headline, product name, "Saved run · time" or "Live run · time".
 2. Stat tiles row: Findings · Verified · Beliefs · Possible conflicts · Load-bearing sources · Searches used.
 3. Process strip: `Research + Devil's advocate + Receipts = Decision`.
-4. Sections numbered from the lens list (`01`–`07` in launch mode, `01`–`05` at most in question mode), one per lens, each with up to 3 option cards:
+4. Sections numbered from the lens list (`01`–`08` at most in either mode), one per lens; a lens added by the coverage check carries the chip "Added by coverage check" and the dashboard lists which dimensions were covered, each with up to 3 option cards:
    - title, summary, type badge (FACT / BELIEF / INFERENCE), confidence meter (0–100)
    - status chips (Verified, Single-source, Unverified, Stale, Load-bearing, Survived devil's advocate / Weakened / Fell → Repaired)
    - "Holds if" list and "Breaks if" list
@@ -288,7 +297,7 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
    - for the top pick: accordion "Devil's advocate" with the case against and its receipts
 5. Next actions, tripwires, and an "Unverified / not found" box.
 
-**Harness tab:** a live graph. Columns = stages (Scope, Research, Ledger, Check, Devil, Repair, Score, Verdict), rows = lenses. Nodes change colour by status; repair nodes appear as branches. Under the graph: a scrolling trace log with timestamps.
+**Harness tab:** a live graph. Columns = stages (Scope, Coverage check, Research, Ledger, Check, Devil, Repair, Score, Verdict), rows = lenses. Nodes change colour by status; repair nodes appear as branches. Under the graph: a scrolling trace log with timestamps.
 
 **Receipts tab:** a table of every source domain: tag, reason, how many claims it supports, load-bearing yes/no.
 
