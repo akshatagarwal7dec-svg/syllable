@@ -75,7 +75,7 @@ export function scopePrompt(input) {
 Research lenses:
 ${lensList}
 
-Write one specific, searchable research question per lens, tailored to this product and market. List every assumption you are making explicitly (no "all else equal"). Do not state any number or fact about the market that is not in the input above.
+Write one specific, searchable research question per lens, tailored to this product and market. Each question must be ONE focused question of at most 30 words (no multi-part questions, no calculations). List every assumption you are making explicitly (no "all else equal"). Do not state any number or fact about the market that is not in the input above.
 
 Return this JSON:
 {"product":"", "category":"", "market":"", "assumptions":["explicit assumption"],
@@ -93,7 +93,7 @@ Assumptions: ${(scope.assumptions || []).join("; ") || "none stated"}
 Lens: ${lens.name}. ${lens.asks}
 Research question: ${question}
 ${extra}
-Research this using web search. Write short factual paragraphs, one point per paragraph, citing sources. Separate what is measured data from what customers or commentators believe. Say "not found" when you cannot find something.`,
+Research this using web search. Write short factual paragraphs, one point per paragraph, citing sources. Separate what is measured data from what customers or commentators believe. Say "not found" when you cannot find something. Report only what the pages say: do not do your own calculations or give your own opinions in this step.`,
   };
 }
 
@@ -120,6 +120,8 @@ ${isQ(scope) ? 'Produce 1 to 3 findings (do not pad to 3; fewer is fine when the
 - "numbers" may contain key figures only if each one appears in a cited_text above; otherwise leave it empty.
 - No protected traits (gender, caste, religion, race, age, disability) in any segment or option.${isQ(scope) || isConcreteLens(lens) ? `\n- "estimate" is allowed only on an INFERENCE finding, built from the verified evidence above; otherwise null. Never put an estimate on a FACT.` : ""}
 
+Keep it compact so the JSON is never cut off: summary at most 25 words; each claim text at most 30 words; at most 4 claims per option; at most 3 evidenceIds per claim; at most 2 short items each in "conditions" and "breaksIf".
+
 Return this JSON:
 {"lens":"${lens.id}","options":[
   {"title":"", "summary":"1-2 lines", "type":"FACT|BELIEF|INFERENCE",
@@ -135,13 +137,13 @@ Return this JSON:
 export function supportPrompt(items) {
   return {
     system: `You judge whether a claim is supported by the quoted source text. Judge ONLY from the cited_text given; use no outside knowledge. ${JSON_ONLY}`,
-    user: `For each item decide: "supported" (the quotes directly back the claim), "partial" (they back part of it, or only loosely), or "unsupported" (they do not back it). Give a one-line reason.
+    user: `For each item decide: "supported" (the quotes directly back the claim), "partial" (they back part of it, or only loosely), or "unsupported" (they do not back it). Give a reason of at most 12 words. Keep the JSON compact: only the keys k, s, r.
 
 Items:
 ${JSON.stringify(items, null, 1)}
 
 Return this JSON:
-{"results":[{"key":"","support":"supported|partial|unsupported","reason":""}]}`,
+{"results":[{"k":"the item key","s":"supported|partial|unsupported","r":"reason, at most 12 words"}]}`,
   };
 }
 
@@ -149,13 +151,13 @@ Return this JSON:
 export function tagPrompt(domains) {
   return {
     system: `You tag web sources by possible incentive. Use cautious wording such as "possible vendor incentive"; never accuse. If you cannot tell, use "unknown". ${JSON_ONLY}`,
-    user: `Tag each domain as one of: independent (news, research, neutral reviewer), vendor (sells or promotes its own product or service), affiliate (earns commission for recommendations), forum (user-generated discussion), unknown. Judge from the domain and the sample page title only.
+    user: `Tag each domain as one of: independent (news, research, neutral reviewer), vendor (sells or promotes its own product or service), affiliate (earns commission for recommendations), forum (user-generated discussion), unknown. Judge from the domain and the sample page title only. Keep the JSON compact: only the keys d, t, r; reasons at most 12 words.
 
 Domains:
 ${JSON.stringify(domains, null, 1)}
 
 Return this JSON:
-{"results":[{"domain":"","tag":"independent|vendor|affiliate|forum|unknown","reason":"one line"}]}`,
+{"results":[{"d":"the domain","t":"independent|vendor|affiliate|forum|unknown","r":"reason, at most 12 words"}]}`,
   };
 }
 
@@ -198,8 +200,16 @@ Return this JSON:
   };
 }
 
+// explicit list of valid finding IDs for findingRefs
+function refsRule(validRefs) {
+  const list = validRefs.length ? validRefs.join(", ") : "(none: every lens failed, so use [] for every findingRefs)";
+  const ex = validRefs[0] || "L3-O1";
+  return `Valid finding IDs (use ONLY these exact strings in findingRefs): ${list}.
+Example: "findingRefs":["${ex}"]. Never use a bare lens ID such as "L1" or "Q2"; always the full finding ID. If no finding applies, use [].`;
+}
+
 // ---------- S6 Verdict ----------
-export function verdictPrompt(input, scope, findings) {
+export function verdictPrompt(input, scope, findings, validRefs = []) {
   return {
     system: `You give a launch verdict from scored findings only. ${RULES}\n${JSON_ONLY}`,
     user: `Product: ${input.name} (${input.description}) for ${input.country}. Price idea: ${input.price || "not given"}. Budget: ${input.budget || "not given"}.
@@ -209,6 +219,7 @@ Scored findings (the only facts you may use; confidence is 0-100):
 ${JSON.stringify(findings, null, 1)}
 
 Give a call: GO (launch now), WAIT (gather something first), or PIVOT (change the plan). Be honest about contested lenses, low confidence, load-bearing sources and unverified items. nextActions and tripwires must reference findings by their ref (e.g. "L3-O1"). A tripwire is "if X happens, revisit Y".
+${refsRule(validRefs)}
 
 Return this JSON:
 {"call":"GO|WAIT|PIVOT","headline":"one line",
@@ -226,7 +237,7 @@ export function scopeQuestionPrompt(input) {
 Context: ${input.context || "not given"}
 Decision it informs: ${input.decision || "not given"}
 
-Split this into 3 to 5 research lenses (never more than 5). Each lens is a distinct, specific, searchable sub-question that needs its own research. Together they should let someone answer the main question, including a lens for where direct data may be missing and which proxies could stand in. List every assumption you are making explicitly. Do not state any fact or number that is not in the input above.
+Split this into 3 to 5 research lenses (never more than 5). Each lens is a distinct, specific, searchable sub-question that needs its own research, of at most 30 words (one focused question, no multi-part questions). Together they should let someone answer the main question, including a lens for where direct data may be missing and which proxies could stand in. List every assumption you are making explicitly. Do not state any fact or number that is not in the input above.
 
 Return this JSON:
 {"assumptions":["explicit assumption"],
@@ -234,7 +245,7 @@ Return this JSON:
   };
 }
 
-export function verdictQuestionPrompt(input, scope, findings) {
+export function verdictQuestionPrompt(input, scope, findings, validRefs = []) {
   return {
     system: `You give an answer status from scored findings only. ${rules(scope)}\n${JSON_ONLY}`,
     user: `Research question: ${input.question}
@@ -246,6 +257,7 @@ ${JSON.stringify(findings, null, 1)}
 
 Give a call: ANSWERED (verified direct data answers the question), PARTIAL (only part of it, or only a proxy/inference), or NOT FOUND (nothing usable). Be honest about contested lenses, low confidence, load-bearing sources and what is unverified.
 "estimate" must be null unless an INFERENCE finding gives a proxy estimate; then copy its value and range, state the method in one line, and list that finding's ref in findingRefs. Never invent a number that is not in the findings. nextActions and tripwires reference findings by ref (e.g. "Q2-O1"); a tripwire is "if X happens, revisit Y".
+${refsRule(validRefs)}
 
 Return this JSON:
 {"call":"ANSWERED|PARTIAL|NOT FOUND","headline":"one line",

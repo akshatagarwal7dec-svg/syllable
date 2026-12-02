@@ -46,7 +46,7 @@ function claimBox(c, byId, sources) {
   box.append(head);
   for (const f of c.flags) box.append(chip(f, "warn"));
   if (c.support !== undefined) {
-    const s = c.support === null ? "not checked" : c.support;
+    const s = c.support === null || c.support === "unchecked" ? "unchecked (support check failed)" : c.support;
     box.append(el("div", "small", `Support check: ${s}${c.supportReason ? " · " + c.supportReason : ""}`));
   }
   if (c.evidenceIds.length) box.append(el("div", "muted small", "Evidence: " + c.evidenceIds.join(", ")));

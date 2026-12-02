@@ -13,6 +13,9 @@ const WEB_SEARCH = "web_search_20250305";
 const SEARCH_CAP = 50;
 const SEARCH_EXTRA = 20;
 const REPAIR_MIN_CONFIDENCE = 50;
+const SUPPORT_BATCH = 8; // claims per S2b call
+const TAG_BATCH = 15; // domains per S3 call
+const RETRY_NUDGE = "Your previous answer contained no cited statements. Search again, and report only what the pages say, with each point cited.\n";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const iso = () => new Date().toISOString();
@@ -58,10 +61,21 @@ export function parseJson(text) {
 
 const textOf = (data) => (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
 
-// one narrow JSON call, no tools. On a parse failure retry once with "Return valid JSON only."
-async function jsonCall({ model, system, user, max_tokens }, trace, label) {
-  const messages = [{ role: "user", content: user }];
-  const data = await withRetry(() => callClaude({ model, system, messages, max_tokens }), trace, label);
+const COMPACT_HINT = "\n\nIMPORTANT: your last attempt was cut off because it was too long. Return the same JSON in a much more compact form: shorter strings, fewer items.";
+const truncatedError = (text, msg) => Object.assign(new Error(msg), { truncated: true, partial: text });
+
+// one narrow JSON call, no tools.
+// - output cut off at max_tokens: retry once in a compact form (or throw at once with onTruncate "throw" so the caller can split its batch)
+// - invalid JSON: retry once with "Return valid JSON only."
+async function jsonCall({ model, system, user, max_tokens }, trace, label, { onTruncate = "compact" } = {}) {
+  const ask = (content) => withRetry(() => callClaude({ model, system, max_tokens, messages: [{ role: "user", content }] }), trace, label);
+  let data = await ask(user);
+  if (data.stop_reason === "max_tokens") {
+    if (onTruncate === "throw") throw truncatedError(textOf(data), `${label}: output cut off at max_tokens`);
+    trace?.(`${label}: output cut off at max_tokens, retrying once in compact form`);
+    data = await ask(user + COMPACT_HINT);
+    if (data.stop_reason === "max_tokens") throw truncatedError(textOf(data), `${label}: output cut off at max_tokens twice`);
+  }
   const text = textOf(data);
   try {
     return parseJson(text);
@@ -73,13 +87,86 @@ async function jsonCall({ model, system, user, max_tokens }, trace, label) {
           model,
           system,
           max_tokens,
-          messages: [...messages, { role: "assistant", content: text || "(empty)" }, { role: "user", content: "Return valid JSON only." }],
+          messages: [{ role: "user", content: user }, { role: "assistant", content: text || "(empty)" }, { role: "user", content: "Return valid JSON only." }],
         }),
       trace,
       label
     );
+    if (again.stop_reason === "max_tokens") throw truncatedError(textOf(again), `${label}: output cut off at max_tokens`);
     return parseJson(textOf(again));
   }
+}
+
+// complete option objects from a cut-off S1c answer (brace matching, string-aware). Incomplete trailing objects are dropped.
+export function salvageOptions(text) {
+  const s = String(text || "");
+  const k = s.search(/"options"\s*:\s*\[/);
+  if (k < 0) return [];
+  let i = s.indexOf("[", k) + 1;
+  const out = [];
+  while (i < s.length) {
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    if (s[i] !== "{") break;
+    let depth = 0, inStr = false, esc = false, j = i;
+    for (; j < s.length; j++) {
+      const ch = s[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') inStr = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) { j++; break; }
+    }
+    if (depth !== 0) break;
+    try {
+      out.push(JSON.parse(s.slice(i, j)));
+    } catch {
+      break;
+    }
+    i = j;
+  }
+  return out;
+}
+
+// run fn(chunk) over items in chunks; a chunk whose output was cut off is split in two and retried.
+// One failed chunk never loses the others. Returns { results: [...raw results], failed: [items] }.
+async function batched(items, size, fn, trace, label) {
+  const results = [];
+  const failed = [];
+  const go = async (chunk) => {
+    try {
+      results.push(...(await fn(chunk)));
+    } catch (e) {
+      if (e.truncated && chunk.length > 1) {
+        trace?.(`${label}: output truncated at ${chunk.length} items, splitting in two`);
+        const m = Math.ceil(chunk.length / 2);
+        await go(chunk.slice(0, m));
+        await go(chunk.slice(m));
+      } else {
+        trace?.(`${label}: batch of ${chunk.length} failed (${e.message})`);
+        failed.push(...chunk);
+      }
+    }
+  };
+  for (let i = 0; i < items.length; i += size) await go(items.slice(i, i + size));
+  return { results, failed };
+}
+
+// what a search response actually contained (stored in the lens note when a lens finds nothing)
+export function diagnose(content, stopReason) {
+  let text = 0, cited = 0, results = 0;
+  const errs = [];
+  for (const b of content || []) {
+    if (b.type === "text") {
+      text++;
+      if (Array.isArray(b.citations) && b.citations.length) cited++;
+    } else if (b.type === "web_search_tool_result") {
+      if (Array.isArray(b.content)) results += b.content.length;
+      else if (b.content?.error_code) errs.push(b.content.error_code);
+    }
+  }
+  return `stop_reason ${stopReason || "unknown"}, ${text} text blocks (${cited} with citations), ${results} search results${errs.length ? `, search errors: ${errs.join(", ")}` : ""}`;
 }
 
 // run tasks with at most `limit` in flight
@@ -193,11 +280,13 @@ export async function runResearch(input, hooks = {}) {
     let messages = [{ role: "user", content: user }];
     const blocks = [];
     let searches = 0;
+    let stopReason = null;
     try {
       for (let i = 0; i < 3; i++) {
         const data = await withRetry(() => callClaude({ model: MODELS.sonnet, system, messages, max_tokens: 4000, tools }), trace, label);
         searches += data.usage?.server_tool_use?.web_search_requests || 0;
         blocks.push(...(data.content || []));
+        stopReason = data.stop_reason;
         if (data.stop_reason !== "pause_turn") break;
         trace(`${label}: turn paused by API, continuing`);
         messages = [{ role: "user", content: user }, { role: "assistant", content: blocks }];
@@ -206,7 +295,7 @@ export async function runResearch(input, hooks = {}) {
       budget.reserved -= maxUses;
       run.stats.searches += searches;
     }
-    return { content: blocks, searches };
+    return { content: blocks, searches, stopReason };
   }
 
   // ----- S2b support check (Haiku, one call per lens set of options) -----
@@ -225,29 +314,39 @@ export async function runResearch(input, hooks = {}) {
       })
     );
     if (!items.length) return;
-    try {
-      const out = await jsonCall({ model: MODELS.haiku, ...supportPrompt(items), max_tokens: 3000 }, trace, label);
-      const res = new Map((out?.results || []).map((r) => [String(r.key), r]));
-      for (const it of items) {
-        const [oi, ci] = it.key.split(".").map(Number);
-        const r = res.get(it.key);
-        const c = options[oi].claims[ci];
-        if (r && ["supported", "partial", "unsupported"].includes(r.support)) {
-          c.support = r.support;
-          c.supportReason = String(r.reason || "");
-        } else {
-          c.support = null;
-          c.supportReason = "Support check returned no verdict for this claim.";
-        }
-      }
-    } catch (e) {
-      trace(`${label}: support check failed (${e.message}); claims shown as not checked`);
-      for (const it of items) {
-        const [oi, ci] = it.key.split(".").map(Number);
-        options[oi].claims[ci].support = null;
-        options[oi].claims[ci].supportReason = "Support check failed; not checked.";
+    const { results, failed } = await batched(
+      items,
+      SUPPORT_BATCH,
+      async (chunk) => {
+        const out = await jsonCall({ model: MODELS.haiku, ...supportPrompt(chunk), max_tokens: 4000 }, trace, label, { onTruncate: "throw" });
+        return Array.isArray(out?.results) ? out.results : [];
+      },
+      trace,
+      label
+    );
+    const res = new Map(results.map((r) => [String(r.k ?? r.key), r]));
+    const failedKeys = new Set(failed.map((i) => i.key));
+    for (const it of items) {
+      const [oi, ci] = it.key.split(".").map(Number);
+      const c = options[oi].claims[ci];
+      const r = res.get(it.key);
+      const verdict = r?.s ?? r?.support;
+      if (failedKeys.has(it.key)) {
+        c.support = "unchecked";
+        c.supportReason = "Support check failed; not checked.";
+      } else if (["supported", "partial", "unsupported"].includes(verdict)) {
+        c.support = verdict;
+        c.supportReason = String(r.r ?? r.reason ?? "");
+      } else {
+        c.support = "unchecked";
+        c.supportReason = "Support check returned no verdict for this claim.";
       }
     }
+    const unchecked = items.filter((it) => {
+      const [oi, ci] = it.key.split(".").map(Number);
+      return options[oi].claims[ci].support === "unchecked";
+    }).length;
+    if (unchecked) trace(`${label}: support check failed for ${unchecked} claims; marked unchecked, the lens continues`);
   }
 
   // ----- S3 source tags: code first, Haiku for the rest (one batched call) -----
@@ -262,19 +361,27 @@ export async function runResearch(input, hooks = {}) {
       else todo.push({ domain, sample_title: c.title, sample_url: c.url });
     }
     if (!todo.length) return;
-    try {
-      const out = await jsonCall({ model: MODELS.haiku, ...tagPrompt(todo), max_tokens: 3000 }, trace, label);
-      const ok = ["independent", "vendor", "affiliate", "forum", "unknown"];
-      const res = new Map((out?.results || []).map((r) => [r.domain, r]));
-      for (const t of todo) {
-        const r = res.get(t.domain);
-        run.sources[t.domain] = r && ok.includes(r.tag) ? { tag: r.tag, reason: String(r.reason || "") } : { tag: "unknown", reason: "Not tagged." };
-      }
-    } catch (e) {
-      trace(`${label}: source tagging failed (${e.message}); domains shown as unknown`);
-      for (const t of todo) run.sources[t.domain] = { tag: "unknown", reason: "Tagging failed." };
+    const ok = ["independent", "vendor", "affiliate", "forum", "unknown"];
+    const { results, failed } = await batched(
+      todo,
+      TAG_BATCH,
+      async (chunk) => {
+        const out = await jsonCall({ model: MODELS.haiku, ...tagPrompt(chunk), max_tokens: 4000 }, trace, label, { onTruncate: "throw" });
+        return Array.isArray(out?.results) ? out.results : [];
+      },
+      trace,
+      label
+    );
+    const res = new Map(results.map((r) => [r.d ?? r.domain, r]));
+    const failedSet = new Set(failed.map((f) => f.domain));
+    for (const t of todo) {
+      const r = res.get(t.domain);
+      const tag = r?.t ?? r?.tag;
+      if (failedSet.has(t.domain)) run.sources[t.domain] = { tag: "unknown", reason: "Tagging failed." };
+      else run.sources[t.domain] = ok.includes(tag) ? { tag, reason: String(r.r ?? r.reason ?? "") } : { tag: "unknown", reason: "Not tagged." };
     }
-    trace(`${label}: ${todo.length} domains tagged`);
+    if (failed.length) trace(`${label}: tagging failed for ${failed.length} domains (shown as unknown); the run continues`);
+    trace(`${label}: ${todo.length - failed.length} of ${todo.length} domains tagged`);
   }
 
   // ===== S0 scope =====
@@ -349,6 +456,20 @@ export async function runResearch(input, hooks = {}) {
     }
   }
 
+  // S1c with truncation handling: compact retry, then keep the complete options that were returned
+  async function structureLens(lens, question, evidence, label) {
+    try {
+      const s = await jsonCall({ model: MODELS.sonnet, ...structurePrompt(scope, lens, question, evidence), max_tokens: 4000 }, trace, label);
+      return { options: Array.isArray(s?.options) ? s.options : [], notFound: Array.isArray(s?.notFound) ? s.notFound.map(String) : [] };
+    } catch (e) {
+      if (!e.truncated) throw e;
+      const rec = salvageOptions(e.partial);
+      if (!rec.length) throw e;
+      trace(`${label}: output cut off twice; recovered ${rec.length} complete option(s)`);
+      return { options: rec, notFound: [`The model's answer was cut off; only ${rec.length} complete option(s) were recovered.`] };
+    }
+  }
+
   // ===== Phase A: S1, S1b, S1c, S2, S2b per lens =====
   const phaseA = (lens) => async () => {
     const L = run.lenses[lens.id];
@@ -357,19 +478,27 @@ export async function runResearch(input, hooks = {}) {
       L.status = "running";
       setNode(`${lens.id}-research`, "running");
       trace(`${lens.id} S1 research: web search (max 4)`);
-      const { content, searches } = await searchCall({ ...researchPrompt(scope, lens, question), maxUses: 4 }, `${lens.id} S1`);
-      trace(`${lens.id} S1 done: ${searches} searches`);
+      let r1 = await searchCall({ ...researchPrompt(scope, lens, question), maxUses: 4 }, `${lens.id} S1`);
+      trace(`${lens.id} S1 done: ${r1.searches} searches`);
       setNode(`${lens.id}-research`, "done", true);
 
       setNode(`${lens.id}-ledger`, "running");
-      const evidence = buildEvidence(content, lens.id, "advocate", run.ledger);
+      let evidence = buildEvidence(r1.content, lens.id, "advocate", run.ledger);
+      let diag = diagnose(r1.content, r1.stopReason);
+      if (evidence.length === 0) {
+        trace(`${lens.id} S1b ledger: 0 cited evidence items (${diag}); retrying the research once`);
+        r1 = await searchCall({ ...researchPrompt(scope, lens, question, RETRY_NUDGE), maxUses: 4 }, `${lens.id} S1 retry`);
+        trace(`${lens.id} S1 retry done: ${r1.searches} searches`);
+        evidence = buildEvidence(r1.content, lens.id, "advocate", run.ledger);
+        diag = diagnose(r1.content, r1.stopReason);
+      }
       run.ledger.push(...evidence);
       trace(`${lens.id} S1b ledger: ${evidence.length} evidence items with citations`);
       if (evidence.length === 0) {
         setNode(`${lens.id}-ledger`, "failed", true);
         L.status = "failed";
-        L.note = "No cited evidence was returned by web search, so nothing can be verified.";
-        trace(`${lens.id} failed: no cited evidence`);
+        L.note = `No cited evidence was returned by web search, even after one retry, so nothing can be verified. Diagnostic: ${diag}.`;
+        trace(`${lens.id} failed: no cited evidence (${diag})`);
         failRest(lens.id);
         return;
       }
@@ -377,10 +506,9 @@ export async function runResearch(input, hooks = {}) {
 
       setNode(`${lens.id}-check`, "running");
       trace(`${lens.id} S1c structure: Sonnet structures the evidence`);
-      const structured = await jsonCall({ model: MODELS.sonnet, ...structurePrompt(scope, lens, question, evidence), max_tokens: 3500 }, trace, `${lens.id} S1c`);
-      const rawOptions = Array.isArray(structured?.options) ? structured.options : [];
-      L.options = rawOptions.map((o) => checkOption(o, run.ledger, lens.id));
-      L.notFound = Array.isArray(structured?.notFound) ? structured.notFound.map(String) : [];
+      const structured = await structureLens(lens, question, evidence, `${lens.id} S1c`);
+      L.options = structured.options.map((o) => checkOption(o, run.ledger, lens.id));
+      L.notFound = structured.notFound;
       const claims = L.options.flatMap((o) => o.claims);
       const n = (s) => claims.filter((c) => c.status === s).length;
       trace(`${lens.id} S2 check: ${L.options.length} options, ${claims.length} claims (${n("VERIFIED")} verified, ${n("SINGLE-SOURCE")} single-source, ${claims.length - n("VERIFIED") - n("SINGLE-SOURCE")} unverified)`);
@@ -467,10 +595,10 @@ export async function runResearch(input, hooks = {}) {
             L.repair.note = "The repair search returned no cited evidence.";
           } else {
             const usable = ledgerOf().filter((e) => e.role !== "devil");
-            const s = await jsonCall({ model: MODELS.sonnet, ...structurePrompt(scope, lens, question, usable), max_tokens: 3500 }, trace, `${lens.id} repair-S1c`);
-            const opts = (Array.isArray(s?.options) ? s.options : []).map((o) => checkOption(o, run.ledger, lens.id));
+            const s = await structureLens(lens, question, usable, `${lens.id} repair-S1c`);
+            const opts = s.options.map((o) => checkOption(o, run.ledger, lens.id));
             L.repair.options = opts;
-            L.repair.notFound = Array.isArray(s?.notFound) ? s.notFound.map(String) : [];
+            L.repair.notFound = s.notFound;
             await supportCheck(lens.id, opts, `${lens.id} repair-S2b`);
             await tagSources(`${lens.id} repair-S3`);
           }
@@ -551,7 +679,7 @@ export async function runResearch(input, hooks = {}) {
       };
     }
     const calls = isQuestion ? ["ANSWERED", "PARTIAL", "NOT FOUND"] : ["GO", "WAIT", "PIVOT"];
-    const vp = isQuestion ? verdictQuestionPrompt(input, scope, findings) : verdictPrompt(input, scope, findings);
+    const vp = isQuestion ? verdictQuestionPrompt(input, scope, findings, [...refs]) : verdictPrompt(input, scope, findings, [...refs]);
     const v = await jsonCall({ model: MODELS.sonnet, ...vp, max_tokens: 2000 }, trace, "S6");
     if (!calls.includes(v?.call)) throw new Error(`verdict call was not ${calls.join(", ")}`);
     const clean = (arr) =>
