@@ -29,6 +29,8 @@ function duration(n) {
   return `${((new Date(n.endedAt) - new Date(n.startedAt)) / 1000).toFixed(1)} s`;
 }
 
+const seenDone = new Set(); // cells that already settled, so only newly finished cells animate
+
 export function renderGraph(run, root) {
   root.replaceChildren();
   const lenses = lensesOf(run);
@@ -57,7 +59,9 @@ export function renderGraph(run, root) {
     const row = n.lens ? lenses.findIndex((l) => l.id === n.lens) + 2 : mid;
     if (col < 2 || row < 2) continue;
     const label = STAGE_LABEL[n.stage] || n.stage;
-    const box = el("div", `g-node ${n.status}${n.stage === "Repair" ? " branch" : ""}`, n.status);
+    const fresh = n.status === "done" && !seenDone.has(run.id + n.id);
+    if (fresh) seenDone.add(run.id + n.id);
+    const box = el("div", `g-node ${n.status}${n.stage === "Repair" ? " branch" : ""}${fresh ? " fresh" : ""}`, n.status);
     box.title = `${label}${n.lens ? " · " + n.lens : ""}\nModel: ${STAGE_MODEL[n.stage] || "unknown"}\nDuration: ${duration(n)}`;
     box.style.gridColumn = String(col);
     box.style.gridRow = String(row);

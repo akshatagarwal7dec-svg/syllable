@@ -269,7 +269,7 @@ function evidenceMap(run) {
   cols.forEach((d, i) => {
     const x = LEFT + i * CW + CW / 2;
     s.append(svg("line", { x1: x, y1: TOP - 6, x2: x, y2: H - 8, class: "grid" }));
-    const t = svg("text", { x: x, y: TOP - 12, transform: `rotate(-50 ${x} ${TOP - 12})`, class: "col-label" }, d.length > 24 ? d.slice(0, 23) + "..." : d);
+    const t = svg("text", { x: x, y: TOP - 12, transform: `rotate(-50 ${x} ${TOP - 12})`, class: "col-label", "data-c": i }, d.length > 24 ? d.slice(0, 23) + "..." : d);
     t.append(svg("title", {}, `${d}: ${count.get(d)} claims`));
     s.append(t);
   });
@@ -277,11 +277,11 @@ function evidenceMap(run) {
     const y = TOP + r * RH + RH / 2;
     s.append(svg("line", { x1: 8, y1: y, x2: W - 8, y2: y, class: "grid" }));
     const name = `${String(r + 1).padStart(2, "0")} ${lens.name}`;
-    s.append(svg("text", { x: 8, y: y + 4, class: "row-label" }, name.length > 28 ? name.slice(0, 27) + "..." : name));
+    s.append(svg("text", { x: 8, y: y + 4, class: "row-label", "data-r": r }, name.length > 28 ? name.slice(0, 27) + "..." : name));
     cols.forEach((d, i) => {
       if (!per.get(lens.id).has(d)) return;
       const isLb = lb.get(lens.id).has(d);
-      const c = svg("circle", { cx: LEFT + i * CW + CW / 2, cy: y, r: 6, class: isLb ? "dot lb" : "dot" });
+      const c = svg("circle", { cx: LEFT + i * CW + CW / 2, cy: y, r: 6, class: isLb ? "dot lb" : "dot", "data-r": r, "data-c": i });
       c.append(svg("title", {}, `${d} supports ${lens.name}${isLb ? " (LOAD-BEARING)" : ""}`));
       s.append(c);
     });
@@ -478,10 +478,15 @@ export function renderLenses(run, root) {
   if (!lenses.some((l) => l.id === selLens)) selLens = lenses[0].id;
   const tabs = el("div", "lens-tabs");
   const body = el("div", "lens-body");
+  let prev = -1;
   const draw = () => {
     for (const b of tabs.children) b.classList.toggle("on", b.dataset.id === selLens);
     const i = lenses.findIndex((l) => l.id === selLens);
-    body.replaceChildren(lensView(run, lenses[i], i));
+    const view = lensView(run, lenses[i], i);
+    if (prev >= 0 && i !== prev) view.classList.add(i > prev ? "slide-r" : "slide-l"); // content slides in from the tab's direction
+    prev = i;
+    body.replaceChildren(view);
+    document.dispatchEvent(new CustomEvent("desk:drawn", { detail: { root: body, key: `${run.id}:lens:${lenses[i].id}` } }));
   };
   lenses.forEach((lens, i) => {
     const L = run.lenses[lens.id];

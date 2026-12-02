@@ -234,3 +234,35 @@ ul.ruled li { padding:8px 0; }
 .tabs { overflow-x:auto; flex-wrap:nowrap; } .tabs button { flex:none; }
 .card-top { flex-wrap:wrap; }
 .tscroll { overflow-x:auto; }
+
+/* ===== purposeful motion (all of it is off under prefers-reduced-motion; the hidden states are only added by js/motion.js) ===== */
+#progress { position:fixed; top:0; left:0; right:0; height:2px; background:var(--accent); transform-origin:left; transform:scaleX(0); z-index:30; pointer-events:none; }
+.num { font-variant-numeric:tabular-nums; }
+.rv { opacity:0; transform:translateY(8px); }
+.rv.in { opacity:1; transform:none; transition:opacity 250ms ease-out, transform 250ms ease-out; }
+.stamp.pre { opacity:0; }
+.stamp.go { animation:stamp 180ms ease-out; }
+@keyframes stamp { from { opacity:0; transform:rotate(-7deg) scale(1.15); } to { opacity:.92; transform:rotate(-3deg) scale(1); } }
+.segs.anim .seg.on { background:var(--rule); }
+.segs.anim.go .seg.on { background:var(--accent); transition:background 40ms linear; transition-delay:calc(var(--i) * 20ms); }
+.emap-svg .dot { transition:opacity 150ms ease-out, r 120ms ease-out; }
+.emap-svg .dot.pre { opacity:0; }
+.emap-svg .dot.dim { opacity:.25; } .emap-svg .dot.hl { r:8; }
+.emap-svg text.hl-text { fill:var(--ink); font-weight:700; }
+.rstrip { cursor:grab; } .rstrip.dragging { cursor:grabbing; scroll-snap-type:none; user-select:none; }
+.rcell .receipt { transition:transform 150ms ease-out, box-shadow 150ms ease-out; }
+.rcell .receipt:hover { transform:translateY(-3px); box-shadow:0 6px 12px rgba(26,26,26,.14); }
+.slide-r { animation:slide-r 200ms ease-out; } .slide-l { animation:slide-l 200ms ease-out; }
+@keyframes slide-r { from { opacity:0; transform:translateX(12px); } to { opacity:1; transform:none; } }
+@keyframes slide-l { from { opacity:0; transform:translateX(-12px); } to { opacity:1; transform:none; } }
+.g-node.running { animation:breathe 1.6s ease-in-out infinite; }
+.g-node.done.fresh::before { content:""; display:inline-block; width:3px; height:6px; margin-right:6px; border-right:1.5px solid #fff; border-bottom:1.5px solid #fff; transform:rotate(45deg) translateY(-1px); animation:tick 160ms ease-out; }
+.g-node.done.fresh { animation:settle 160ms ease-out; }
+@keyframes tick { from { opacity:0; transform:rotate(45deg) scale(.4); } to { opacity:1; transform:rotate(45deg) translateY(-1px) scale(1); } }
+@keyframes settle { from { transform:scale(.96); } to { transform:none; } }
+@media (prefers-reduced-motion:reduce) {
+  .rv, .rv.in, .stamp.pre, .emap-svg .dot.pre { opacity:1; transform:none; transition:none; }
+  .stamp.go, .slide-r, .slide-l, .g-node.running, .g-node.done.fresh, .g-node.done.fresh::before, .overlay, .drawer { animation:none; }
+  .segs.anim .seg.on, .segs.anim.go .seg.on, .emap-svg .dot, .rcell .receipt { transition:none; }
+  #progress { display:none; }
+}

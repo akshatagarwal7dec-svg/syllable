@@ -2,6 +2,7 @@
 import { runResearch, parseJson } from "./harness.js";
 import { MODELS, intakePrompt } from "./prompts.js";
 import { scrubIdentity } from "./checker.js";
+import { animate, initMotion } from "./motion.js";
 import { renderOverview, renderLenses, renderEvidence, renderReceipts, renderStrip } from "./dashboard.js";
 
 const KEY = "launchReceipts.lastRun";
@@ -39,10 +40,17 @@ function askModal({ title, body, yes, no }) {
 // ----- tabs -----
 function renderActive() {
   if (!current) return;
-  if (tab === "overview") renderOverview(current, $("result"), label);
-  else if (tab === "lenses") renderLenses(current, $("lenses"));
-  else if (tab === "evidence") renderEvidence(current, $("evidence"));
-  else if (tab === "harness") import("./graph.js").then((g) => g.renderGraph(current, $("graph")));
+  const motion = (id) => animate($(id), `${current.id}:${tab}`);
+  if (tab === "overview") {
+    renderOverview(current, $("result"), label);
+    motion("result");
+  } else if (tab === "lenses") {
+    renderLenses(current, $("lenses"));
+    motion("lenses");
+  } else if (tab === "evidence") {
+    renderEvidence(current, $("evidence"));
+    motion("evidence");
+  } else if (tab === "harness") import("./graph.js").then((g) => g.renderGraph(current, $("graph")));
   else renderReceipts(current, $("receipts"));
 }
 function showTab(name) {
@@ -347,4 +355,5 @@ async function start(input) {
   }
 }
 
+initMotion();
 loadSaved();
