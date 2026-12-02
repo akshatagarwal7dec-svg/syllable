@@ -1,6 +1,7 @@
 // UI wiring: smart intake, (hidden) manual form, modal confirmations, tabs, trace log, save/load/download.
 import { runResearch, parseJson } from "./harness.js";
 import { MODELS, intakePrompt } from "./prompts.js";
+import { scrubIdentity } from "./checker.js";
 import { renderOverview, renderLenses, renderEvidence, renderReceipts, renderStrip } from "./dashboard.js";
 
 const KEY = "launchReceipts.lastRun";
@@ -186,14 +187,17 @@ async function callHaiku(system, user, max_tokens) {
 }
 
 $("intake-go").onclick = async () => {
-  const text = $("intake-box").value.trim();
-  if (!text) {
+  const rawText = $("intake-box").value.trim();
+  // identity firewall: the intake model never sees descriptions of a person's identity
+  const fw = scrubIdentity(rawText);
+  const text = fw.text;
+  if (!rawText || !text) {
     $("intake-status").textContent = "Type what you want to research first.";
     return;
   }
   $("intake-go").disabled = true;
   $("intake-review").hidden = true;
-  $("intake-status").textContent = "Reading your request...";
+  $("intake-status").textContent = `${fw.removed.length ? `Identity firewall: removed ${fw.removed.length} item(s). ` : ""}Reading your request...`;
   for (const k of Object.keys(answers)) delete answers[k];
   try {
     const p = intakePrompt(text);
@@ -205,7 +209,7 @@ $("intake-go").onclick = async () => {
       .slice(0, 3)
       .map((q, i) => ({ id: String(q.id || `q${i}`), q: String(q.q), options: q.options.slice(0, 4).map(String) }));
     intake = out;
-    $("intake-status").textContent = "";
+    $("intake-status").textContent = fw.removed.length ? `Identity firewall: removed ${fw.removed.length} item(s).` : "";
     renderReview();
   } catch (e) {
     intake = null;

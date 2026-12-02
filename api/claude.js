@@ -45,6 +45,7 @@ export default async function handler(req, res) {
     max_tokens: Math.min(Number(max_tokens) || 1024, MAX_TOKENS_CAP),
   };
   if (system !== undefined) payload.system = system;
+  if (typeof body.temperature === "number") payload.temperature = Math.min(Math.max(body.temperature, 0), 1);
   if (tools) {
     payload.tools = tools.map((t) => {
       const out = {

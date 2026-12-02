@@ -5,7 +5,7 @@ import {
   devilSearchPrompt, devilStructurePrompt, verdictPrompt,
 } from "./prompts.js";
 import { buildEvidence } from "./ledger.js";
-import { checkOption, checkClaim } from "./checker.js";
+import { checkOption, checkClaim, scrubInput } from "./checker.js";
 import { scoreLens, provisionalTop, activeOptions } from "./scoring.js";
 
 const MAX_IN_FLIGHT = 3;
@@ -211,14 +211,17 @@ export function computeStats(run) {
 }
 
 // hooks: { trace(msg), update(run), confirmMore(searchesUsed) -> Promise<boolean> }
-export async function runResearch(input, hooks = {}) {
+export async function runResearch(rawInput, hooks = {}) {
   const trace = hooks.trace || (() => {});
+  // identity firewall: every user-supplied text is scrubbed BEFORE any model call
+  const { input, removed: scrubbed } = scrubInput(rawInput);
   const notify = hooks.update || (() => {});
   const run = {
     id: "run-" + Date.now().toString(36),
     createdAt: iso(),
     mode: input.mode === "question" ? "question" : "launch",
     input,
+    firewall: { removed: scrubbed.length },
     lensList: [],
     scope: null,
     ledger: [],
@@ -383,6 +386,8 @@ export async function runResearch(input, hooks = {}) {
     if (failed.length) trace(`${label}: tagging failed for ${failed.length} domains (shown as unknown); the run continues`);
     trace(`${label}: ${todo.length - failed.length} of ${todo.length} domains tagged`);
   }
+
+  trace(`Identity firewall: removed ${scrubbed.length} item(s)`);
 
   // ===== S0 scope =====
   const isQuestion = run.mode === "question";
