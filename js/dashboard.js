@@ -102,12 +102,33 @@ function claimBox(c, byId, sources) {
   return box;
 }
 
-function receiptsFor(option, byId, sources) {
-  const d = el("details", "acc");
-  d.append(el("summary", "", `Receipts (${option.claims.length} claims)`));
-  for (const c of option.claims) d.append(claimBox(c, byId, sources));
-  if (!option.claims.length) d.append(el("div", "muted", "This option has no claims, so it has no receipts."));
+// right-side drawer with one card's receipts
+function drawerEl() {
+  let d = document.getElementById("drawer");
+  if (!d) {
+    d = el("aside", "drawer");
+    d.id = "drawer";
+    d.hidden = true;
+    document.body.append(d);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") d.hidden = true;
+    });
+  }
   return d;
+}
+function openDrawer(option, byId, sources) {
+  const d = drawerEl();
+  d.replaceChildren();
+  const head = el("div", "drawer-head");
+  const close = el("button", "ghost", "Close");
+  close.type = "button";
+  close.onclick = () => (d.hidden = true);
+  head.append(el("strong", "", `Receipts: ${option.title}`), close);
+  d.append(head);
+  for (const c of option.claims) d.append(claimBox(c, byId, sources));
+  if (!option.claims.length) d.append(el("p", "muted", "This option has no claims, so it has no receipts."));
+  d.hidden = false;
+  d.scrollTop = 0;
 }
 
 // "For" and "Against" columns with the verdict between them
@@ -115,7 +136,10 @@ function devilBlock(L, byId, sources) {
   const dv = L.devil;
   const label = dv.error ? "did not complete" : dv.verdict === "falls" ? (L.repair ? (L.repair.status === "repaired" ? "falls, then repaired" : "falls, repair contested") : "falls") : dv.verdict;
   const d = el("details", "acc devil-block");
-  d.append(el("summary", "", `Devil's advocate: ${label}`));
+  d.open = true;
+  const sm = el("summary", "");
+  sm.append(ico("scale"), document.createTextNode(` Devil's advocate: ${label}`));
+  d.append(sm);
   if (dv.optionTitle) d.append(el("p", "muted small", `Attacked option: ${dv.optionTitle}`));
   const grid = el("div", "devil-grid");
   const forCol = el("div", "d-col");
@@ -181,8 +205,32 @@ function optionCard(option, ctx, rank, isRepair) {
 
   const cols = el("div", "cols");
   cols.append(list("Holds if", option.conditions, "holds"), list("Breaks if", option.breaksIf, "breaks"));
-  card.append(cols, receiptsFor(option, byId, sources));
+  const btn = el("button", "ghost rbtn");
+  btn.type = "button";
+  btn.append(ico("receipt"), document.createTextNode(`Receipts (${option.claims.length})`));
+  btn.onclick = () => openDrawer(option, byId, sources);
+  card.append(cols, btn);
   return card;
+}
+
+// one icon set, stroke 1.5: search, doc, receipt, scale, warn, pillar
+const ICON_PATHS = {
+  search: ["M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z", "M15.5 15.5 20 20"],
+  doc: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
+  receipt: ["M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z", "M9 8h6", "M9 12h6"],
+  scale: ["M12 4v16", "M7 20h10", "M4 8h16", "M4 8l-2 6a3 3 0 0 0 4 0z", "M20 8l-2 6a3 3 0 0 0 4 0z"],
+  warn: ["M12 3l10 18H2z", "M12 10v5", "M12 18v.5"],
+  pillar: ["M3 8l9-4 9 4", "M5 10v8", "M9.5 10v8", "M14.5 10v8", "M19 10v8", "M3 20h18"],
+};
+function ico(name) {
+  const s = svg("svg", { viewBox: "0 0 24 24", width: 18, height: 18, class: "ico2", "aria-hidden": "true", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "square", "stroke-linejoin": "miter" });
+  for (const d of ICON_PATHS[name]) s.append(svg("path", { d }));
+  return s;
+}
+function head(name, text) {
+  const h = el("h3", "with-ico");
+  h.append(ico(name), el("span", "", text));
+  return h;
 }
 
 const CALL_CLASS = { GO: "verified", WAIT: "single", PIVOT: "unverified", ANSWERED: "verified", PARTIAL: "single", "NOT FOUND": "unverified" };
@@ -208,7 +256,7 @@ function evidenceMap(run) {
   }
   const cols = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([d]) => d);
   const sec = el("section", "block");
-  sec.append(el("h3", "", "Evidence map"));
+  sec.append(head("doc", "Evidence map"));
   if (!cols.length) {
     sec.append(el("p", "muted", "No cited sources support any finding yet."));
     return sec;
@@ -266,7 +314,7 @@ function sourceMix(run) {
   }
   if (!total) return null;
   const sec = el("section", "block");
-  sec.append(el("h3", "", "Source mix"));
+  sec.append(head("search", "Source mix"));
   sec.append(el("p", "muted small", `Share of the ${total} citations in the evidence ledger, by source incentive tag.`));
   const bar = el("div", "mix");
   for (const t of TAGS) {
@@ -286,46 +334,76 @@ function sourceMix(run) {
   return sec;
 }
 
+function unverifiedList(run) {
+  const unv = [...(run.verdict?.unverified || [])];
+  for (const lens of lensesOf(run)) {
+    const L = run.lenses[lens.id];
+    if (!L) continue;
+    L.notFound?.forEach((x) => unv.push(`${lens.name}: not found: ${x}`));
+    if (L.status === "failed") unv.push(`${lens.name}: lens failed (${L.note || "unknown reason"})`);
+    if (L.status === "contested") unv.push(`${lens.name}: contested after devil's advocate and repair`);
+  }
+  if (run.stats.unverified) unv.push(`${run.stats.unverified} claims have no valid receipt (UNVERIFIED).`);
+  return unv;
+}
+
+// ---------- Overview ----------
 export function renderOverview(run, root, label = "Live run") {
   root.replaceChildren();
   const stats = run.stats;
-
-  // verdict hero
-  const hero = el("section", "hero");
-  hero.append(el("div", "muted small mono", `${label} · ${new Date(run.createdAt).toLocaleString()}`));
   const isQ = run.mode === "question";
+
+  const top = el("section", "g12 ov-top");
+  const left = el("div", "c7 hero");
+  left.append(el("div", "muted small mono", `${label} · ${new Date(run.createdAt).toLocaleString()}`));
   if (run.verdict) {
-    hero.append(el("div", `stamp ${CALL_CLASS[run.verdict.call]}`, run.verdict.call));
-    hero.append(el("div", "headline", run.verdict.headline));
-  } else if (run.verdictError) {
-    hero.append(el("div", "err", `Verdict unavailable: ${run.verdictError}`));
-  } else {
-    hero.append(el("div", "muted", "Verdict pending."));
-  }
+    left.append(el("div", `stamp ${CALL_CLASS[run.verdict.call]}`, run.verdict.call));
+    left.append(el("div", "headline", run.verdict.headline));
+  } else if (run.verdictError) left.append(el("div", "err", `Verdict unavailable: ${run.verdictError}`));
+  else left.append(el("div", "muted", "Verdict pending."));
   if (isQ && run.verdict) {
     const est = run.verdict.estimate;
     const box = el("div", "estimate");
     if (est) {
-      box.append(el("div", "small mono", "ESTIMATE. INFERENCE, NOT A FACT."));
-      box.append(el("div", "est-val", est.value));
+      box.append(el("div", "small mono", "ESTIMATE. INFERENCE, NOT A FACT."), el("div", "est-val", est.value));
       if (est.range) box.append(el("div", "muted", `Range: ${est.range}`));
       box.append(el("div", "small", `Method: ${est.method}`));
       est.findingRefs.forEach((r) => box.append(el("span", "chip ref", r)));
     } else box.append(el("div", "muted", "No estimate: nothing backs one."));
-    hero.append(box);
+    left.append(box);
   }
-  hero.append(el("h2", "", isQ ? run.input.question : run.input.name));
-  hero.append(el("p", "muted", isQ ? [run.input.context, run.input.decision && `Decision: ${run.input.decision}`].filter(Boolean).join(" · ") : `${run.input.description} · ${run.input.country}`));
-  root.append(hero);
+  left.append(el("h2", "", isQ ? run.input.question : run.input.name));
+  left.append(el("p", "muted", isQ ? [run.input.context, run.input.decision && `Decision: ${run.input.decision}`].filter(Boolean).join(" · ") : `${run.input.description} · ${run.input.country}`));
 
-  // stat tiles (numbers come straight from run.stats)
-  const tiles = el("section", "tiles");
+  const tiles = el("div", "c5 tiles");
   for (const [lab, v] of [["Findings", stats.findings], ["Verified", stats.verified], ["Beliefs", stats.beliefs], ["Possible conflicts", stats.conflicts], ["Load-bearing sources", stats.loadBearing], ["Searches used", stats.searches]]) {
     const t = el("div", "tile");
     t.append(el("div", "num", String(v)), el("div", "muted small", lab));
     tiles.append(t);
   }
-  root.append(tiles);
+  top.append(left, tiles);
+  root.append(top);
+
+  const row = el("section", "g12 ov-row");
+  const col = (name, title, items, empty) => {
+    const c = el("div", "c4 block");
+    c.append(head(name, title));
+    const ul = el("ul", "ruled");
+    for (const a of items) {
+      const li = el("li", "", (a.text ?? a) + " ");
+      (a.findingRefs || []).forEach((r) => li.append(el("span", "chip ref", r)));
+      ul.append(li);
+    }
+    if (!items.length) ul.append(el("li", "muted", empty));
+    c.append(ul);
+    return c;
+  };
+  row.append(
+    col("pillar", "Next actions", run.verdict?.nextActions || [], run.verdict ? "none" : "pending"),
+    col("warn", "Tripwires", run.verdict?.tripwires || [], run.verdict ? "none" : "pending"),
+    col("search", "Not verified", unverifiedList(run), "Nothing flagged.")
+  );
+  root.append(row);
 
   const strip = el("div", "process");
   ["Research", "Devil's advocate", "Receipts"].forEach((s, i) => {
@@ -335,13 +413,9 @@ export function renderOverview(run, root, label = "Live run") {
   strip.append(el("span", "op", "="), el("span", "step dark", "Decision"));
   root.append(strip);
 
-  root.append(evidenceMap(run));
-  const mix = sourceMix(run);
-  if (mix) root.append(mix);
-
   if (run.scope) {
     const sc = el("section", "block");
-    sc.append(el("h3", "", "Assumptions"));
+    sc.append(head("doc", "Assumptions"));
     const ul = el("ul", "ruled");
     for (const a of run.scope.assumptions) ul.append(el("li", "", a));
     if (!run.scope.assumptions.length) ul.append(el("li", "muted", "none stated"));
@@ -352,75 +426,121 @@ export function renderOverview(run, root, label = "Live run") {
     }
     root.append(sc);
   }
+}
 
-  // lens sections
-  lensesOf(run).forEach((lens, i) => {
-    const L = run.lenses[lens.id];
-    if (!L) return;
-    const byId = new Map(run.ledger.filter((e) => e.lens === lens.id).map((e) => [e.id, e]));
-    const ctx = { L, byId, sources: run.sources };
-    const sec = el("section", "lens");
-    const h = el("h3", "lens-head");
-    h.append(el("span", "tab-no", String(i + 1).padStart(2, "0")), el("span", "", lens.name));
-    if (lens.addedBy === "coverage") h.append(chip("Added by coverage check", "warn"));
-    if (L.status === "failed") h.append(chip("failed", "unverified"));
-    if (L.status === "contested") h.append(chip("CONTESTED", "unverified"));
-    sec.append(h);
-    const lq = lens.question || run.scope?.lensQuestions?.[lens.id];
-    if (lq) sec.append(el("p", "muted small", lq));
-    if (L.note) sec.append(el("p", "err", L.note));
-    if (L.repair?.note) sec.append(el("p", "err small", L.repair.note));
-    const shown = activeOptions(L);
-    shown.forEach((o, k) => sec.append(optionCard(o, ctx, k, shown === L.repair?.options)));
-    if (L.status === "contested" && L.repair?.options?.length) {
-      sec.append(el("h5", "sub", "Repair attempt (did not hold)"));
-      L.repair.options.forEach((o, k) => sec.append(optionCard(o, ctx, k, true)));
-    }
-    if (L.devil) sec.append(devilBlock(L, byId, run.sources));
-    const nf = [...(L.notFound || []), ...(L.repair?.notFound || [])];
-    if (nf.length) {
-      const box = el("div", "notfound");
-      box.append(el("h5", "", "Not found"));
-      const ul = el("ul", "ruled");
-      nf.forEach((x) => ul.append(el("li", "", x)));
-      box.append(ul);
-      sec.append(box);
-    }
-    root.append(sec);
-  });
-
-  // next actions, tripwires, unverified
-  if (run.verdict) {
-    for (const [title, items] of [["Next actions", run.verdict.nextActions], ["Tripwires", run.verdict.tripwires]]) {
-      const sec = el("section", "block");
-      sec.append(el("h3", "", title));
-      const ul = el("ul", "ruled");
-      for (const a of items) {
-        const li = el("li", "", a.text + " ");
-        a.findingRefs.forEach((r) => li.append(el("span", "chip ref", r)));
-        ul.append(li);
-      }
-      if (!items.length) ul.append(el("li", "muted", "none"));
-      sec.append(ul);
-      root.append(sec);
-    }
+// ---------- Lenses: horizontal lens tabs, one lens at a time ----------
+let selLens = null;
+function lensView(run, lens, index) {
+  const L = run.lenses[lens.id];
+  const byId = new Map(run.ledger.filter((e) => e.lens === lens.id).map((e) => [e.id, e]));
+  const ctx = { L, byId, sources: run.sources };
+  const sec = el("section", "lens-view");
+  const h = el("h3", "lens-head");
+  h.append(el("span", "tab-no", String(index + 1).padStart(2, "0")), el("span", "", lens.name));
+  if (lens.addedBy === "coverage") h.append(chip("Added by coverage check", "warn"));
+  if (L.status === "failed") h.append(chip("failed", "unverified"));
+  if (L.status === "contested") h.append(chip("CONTESTED", "unverified"));
+  sec.append(h);
+  const lq = lens.question || run.scope?.lensQuestions?.[lens.id];
+  if (lq) sec.append(el("p", "muted small", lq));
+  if (L.note) sec.append(el("p", "err", L.note));
+  if (L.repair?.note) sec.append(el("p", "err small", L.repair.note));
+  const shown = activeOptions(L);
+  const cards = el("div", "cards-row");
+  shown.forEach((o, k) => cards.append(optionCard(o, ctx, k, shown === L.repair?.options)));
+  if (shown.length) sec.append(cards);
+  if (L.status === "contested" && L.repair?.options?.length) {
+    sec.append(el("h5", "sub", "Repair attempt (did not hold)"));
+    const rc = el("div", "cards-row");
+    L.repair.options.forEach((o, k) => rc.append(optionCard(o, ctx, k, true)));
+    sec.append(rc);
   }
-  const unv = [...(run.verdict?.unverified || [])];
+  if (L.devil) sec.append(devilBlock(L, byId, run.sources));
+  const nf = [...(L.notFound || []), ...(L.repair?.notFound || [])];
+  if (nf.length) {
+    const box = el("div", "notfound");
+    box.append(el("h5", "", "Not found"));
+    const ul = el("ul", "ruled");
+    nf.forEach((x) => ul.append(el("li", "", x)));
+    box.append(ul);
+    sec.append(box);
+  }
+  return sec;
+}
+
+export function renderLenses(run, root) {
+  root.replaceChildren();
+  const lenses = lensesOf(run).filter((l) => run.lenses[l.id]);
+  if (!lenses.length) {
+    root.append(el("p", "muted", "No lenses yet."));
+    return;
+  }
+  if (!lenses.some((l) => l.id === selLens)) selLens = lenses[0].id;
+  const tabs = el("div", "lens-tabs");
+  const body = el("div", "lens-body");
+  const draw = () => {
+    for (const b of tabs.children) b.classList.toggle("on", b.dataset.id === selLens);
+    const i = lenses.findIndex((l) => l.id === selLens);
+    body.replaceChildren(lensView(run, lenses[i], i));
+  };
+  lenses.forEach((lens, i) => {
+    const L = run.lenses[lens.id];
+    const topOpt = activeOptions(L)[0];
+    const b = el("button", "ltab");
+    b.type = "button";
+    b.dataset.id = lens.id;
+    b.title = lens.name;
+    const mark = L.status === "ok" ? icon("verified") : L.status === "failed" ? icon("unverified") : icon("single");
+    const mk = el("span", `lmark ${L.status}`);
+    mk.append(mark, document.createTextNode(L.status));
+    const bar = el("span", "minibar");
+    const fill = el("i");
+    fill.style.width = `${topOpt?.confidence ?? 0}%`;
+    bar.append(fill);
+    bar.title = topOpt ? `top option confidence ${topOpt.confidence} out of 100` : "no options";
+    b.append(el("span", "lno", String(i + 1).padStart(2, "0")), el("span", "ltitle", lens.name), bar, mk);
+    b.onclick = () => {
+      selLens = lens.id;
+      draw();
+    };
+    tabs.append(b);
+  });
+  root.append(tabs, body);
+  draw();
+}
+
+// ---------- Evidence: map, source mix, receipt strip ----------
+export function renderEvidence(run, root) {
+  root.replaceChildren();
+  root.append(evidenceMap(run));
+  const mix = sourceMix(run);
+  if (mix) root.append(mix);
+
+  // receipt strip: evidence items cited by the most claims first (counts come from the run)
+  const cites = new Map();
   for (const lens of lensesOf(run)) {
     const L = run.lenses[lens.id];
     if (!L) continue;
-    L.notFound?.forEach((x) => unv.push(`${lens.name}: not found: ${x}`));
-    if (L.status === "failed") unv.push(`${lens.name}: lens failed (${L.note || "unknown reason"})`);
-    if (L.status === "contested") unv.push(`${lens.name}: contested after devil's advocate and repair`);
+    for (const o of [...L.options, ...(L.repair?.options || [])]) for (const c of o.claims) for (const id of c.evidenceIds) cites.set(id, (cites.get(id) || 0) + 1);
   }
-  if (stats.unverified) unv.push(`${stats.unverified} claims have no valid receipt (UNVERIFIED).`);
-  const box = el("section", "notfound big");
-  box.append(el("h3", "", "Unverified and not found"));
-  const ul = el("ul", "ruled");
-  unv.forEach((x) => ul.append(el("li", "", x)));
-  if (!unv.length) ul.append(el("li", "muted", "Nothing flagged."));
-  box.append(ul);
-  root.append(box);
+  const items = run.ledger.filter((e) => cites.get(e.id)).sort((a, b) => cites.get(b.id) - cites.get(a.id)).slice(0, 30);
+  const sec = el("section", "block");
+  sec.append(head("receipt", "Receipt strip"));
+  if (!items.length) {
+    sec.append(el("p", "muted", "No evidence is cited by any claim yet."));
+    root.append(sec);
+    return;
+  }
+  sec.append(el("p", "muted small", `The ${items.length} most-cited receipts, most cited first. Scroll sideways.`));
+  const strip = el("div", "rstrip");
+  for (const e of items) {
+    const cell = el("div", "rcell");
+    cell.append(el("div", "muted small mono", `Cited by ${cites.get(e.id)} claim${cites.get(e.id) === 1 ? "" : "s"}`));
+    cell.append(receiptCard(e.citations[0], e.id, {}, run.sources));
+    strip.append(cell);
+  }
+  sec.append(strip);
+  root.append(sec);
 }
 
 // ---------- live run strip ----------
@@ -473,9 +593,8 @@ export function renderReceipts(run, root) {
     tr.append(el("td", "mono", d), el("td", "", s?.tag || "untagged"), el("td", "small", s?.reason || ""), el("td", "mono", String(n)), el("td", "", lb.has(d) ? "yes" : "no"));
     table.append(tr);
   });
-  root.append(table);
+  const wrap = el("div", "tscroll");
+  wrap.append(table);
+  root.append(wrap);
 }
 
-// temporary until the horizontal layout lands (part 2)
-export function renderLenses(run, root) { root.replaceChildren(el("p", "muted", "Lenses view is part of the next commit.")); }
-export function renderEvidence(run, root) { root.replaceChildren(el("p", "muted", "Evidence view is part of the next commit.")); }
