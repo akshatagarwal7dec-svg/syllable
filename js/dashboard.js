@@ -286,7 +286,7 @@ function sourceMix(run) {
   return sec;
 }
 
-export function renderRun(run, root, label = "Live run") {
+export function renderOverview(run, root, label = "Live run") {
   root.replaceChildren();
   const stats = run.stats;
 
@@ -475,3 +475,7 @@ export function renderReceipts(run, root) {
   });
   root.append(table);
 }
+
+// temporary until the horizontal layout lands (part 2)
+export function renderLenses(run, root) { root.replaceChildren(el("p", "muted", "Lenses view is part of the next commit.")); }
+export function renderEvidence(run, root) { root.replaceChildren(el("p", "muted", "Evidence view is part of the next commit.")); }

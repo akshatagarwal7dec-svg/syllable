@@ -10,11 +10,34 @@
 <body>
   <header>
     <h1>Launch Receipts</h1>
-    <p class="muted">Name a product. Get a researched launch plan where every recommendation shows its receipts, its conditions, and the case against it.</p>
+    <p class="muted">Name a product or ask a question. Get a researched plan where every recommendation shows its receipts, its conditions, and the case against it.</p>
   </header>
 
   <main>
-    <form id="form">
+    <section id="intake" class="intake">
+      <h2>What do you want to research?</h2>
+      <textarea id="intake-box" rows="3" placeholder="Describe a product you want to launch, or a question you want answered"></textarea>
+      <div class="intake-actions">
+        <button id="intake-go" type="button">Research this</button>
+        <button id="manual-toggle" type="button" class="ghost">Edit details manually</button>
+      </div>
+      <div class="ichips">
+        <button type="button" class="ichip" data-text="Launch handmade soy candles in India">Launch handmade soy candles in India</button>
+        <button type="button" class="ichip" data-text="Should I open a cafe in a tier-3 Indian city?">Should I open a cafe in a tier-3 Indian city?</button>
+      </div>
+      <div id="intake-status" class="muted small"></div>
+
+      <div id="intake-review" class="review" hidden>
+        <label>Here's what I understood (edit if it is wrong)
+          <input id="intake-understood">
+        </label>
+        <div id="intake-questions"></div>
+        <button id="intake-run" type="button">Run research</button>
+        <span class="muted small">Answering is optional. You confirm the cost before anything is spent.</span>
+      </div>
+    </section>
+
+    <form id="form" hidden>
       <div class="modes" role="group" aria-label="Mode">
         <button type="button" class="on" data-mode="launch">Launch a product</button>
         <button type="button" data-mode="question">Research a question</button>
@@ -34,36 +57,28 @@
         <label>What decision will this inform? (optional)<input id="qdecision"></label>
       </div>
       <button id="run" type="submit">Run live</button>
-      <button id="download" type="button" class="ghost" hidden>Download JSON</button>
-      <div id="error" class="err"></div>
     </form>
+    <div id="error" class="err"></div>
 
     <div id="run-strip" class="run-strip" hidden></div>
 
     <nav class="tabs">
-      <button type="button" class="on" data-tab="dashboard">Dashboard</button>
+      <button type="button" class="on" data-tab="overview">Overview</button>
+      <button type="button" data-tab="lenses">Lenses</button>
+      <button type="button" data-tab="evidence">Evidence</button>
       <button type="button" data-tab="harness">Harness</button>
       <button type="button" data-tab="receipts">Receipts</button>
+      <button id="download" type="button" class="ghost dl" hidden>Download JSON</button>
     </nav>
 
-    <section id="tab-dashboard" class="panel">
-      <div id="result">
-        <div class="empty">
-          <h3>Try an example</h3>
-          <p class="muted">Pick one to fill the form, then press Run live. Nothing is spent until you confirm.</p>
-          <div class="examples">
-            <button type="button" class="example" data-example="launch">
-              <span class="muted small">Launch a product</span>
-              <strong>handmade soy candles, India</strong>
-            </button>
-            <button type="button" class="example" data-example="question">
-              <span class="muted small">Research a question</span>
-              <strong>What share of people in tier-3 Indian cities visit cafes regularly?</strong>
-              <span class="muted small">Decision: Should I open a cafe in a tier-3 city?</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <section id="tab-overview" class="panel">
+      <div id="result"><p class="muted">No run yet. Describe what you want to research above.</p></div>
+    </section>
+    <section id="tab-lenses" class="panel" hidden>
+      <div id="lenses"><p class="muted">No run yet.</p></div>
+    </section>
+    <section id="tab-evidence" class="panel" hidden>
+      <div id="evidence"><p class="muted">No run yet.</p></div>
     </section>
     <section id="tab-harness" class="panel" hidden>
       <div id="graph"><p class="muted">The live step graph appears here during a run.</p></div>

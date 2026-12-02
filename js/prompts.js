@@ -295,3 +295,19 @@ Return this JSON:
 {"covered":["dimension"],"added":[{"title":"","question":"","dimension":""}]}`,
   };
 }
+
+// ---------- Intake (Haiku): turn one free-text request into fields + 2-3 clarifying questions ----------
+export function intakePrompt(text) {
+  return {
+    system: `You turn a research request into a structured brief. Output only the JSON asked for, with no prose and no code fences. Never put any person's identity traits (gender, caste, religion, race, age, disability or similar) in a field or a question.`,
+    user: `Request: ${text}
+
+1. Decide the mode: "launch" if the person wants to launch or sell a product or service, otherwise "question".
+2. "understood": one plain line saying what you understood.
+3. "fields": for launch {"product","description","country","price","budget"}; for question {"question","context","decision"}. Use "" for anything the request does not say. Do not invent facts.
+4. "questions": 2 or 3 multiple-choice questions that ask ONLY for what is missing and matters (market or country, price range, budget, the decision to be made, the audience's need). Each has an "id" (use one of: country, price, budget, decision, audience), a short "q", and 3 or 4 short "options" that are choices, never facts. Never ask about identity traits.
+
+Return this JSON:
+{"mode":"launch|question","understood":"","fields":{},"questions":[{"id":"","q":"","options":["","",""],"allowOther":true}]}`,
+  };
+}
