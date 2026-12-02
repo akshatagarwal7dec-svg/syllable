@@ -189,6 +189,10 @@ export function renderRun(run, root, label = "Live run") {
     for (const a of run.scope.assumptions) ul.append(el("li", "", a));
     if (!run.scope.assumptions.length) ul.append(el("li", "muted", "none stated"));
     sc.append(ul);
+    if (run.coverage) {
+      const cv = run.coverage;
+      sc.append(el("p", "muted small", cv.error ? `Coverage check failed: ${cv.error}` : `Coverage check: covered ${cv.covered.join(", ") || "nothing listed"}; added ${cv.added.length} lens${cv.added.length === 1 ? "" : "es"}.`));
+    }
     root.append(sc);
   }
 
@@ -201,6 +205,7 @@ export function renderRun(run, root, label = "Live run") {
     const sec = el("section", "lens");
     const h = el("h3");
     h.append(el("span", "idx", String(i + 1).padStart(2, "0")), document.createTextNode(" " + lens.name));
+    if (lens.addedBy === "coverage") h.append(chip("Added by coverage check", "warn"));
     if (L.status === "failed") h.append(chip("failed", "unverified"));
     if (L.status === "contested") h.append(chip("CONTESTED", "unverified"));
     sec.append(h);

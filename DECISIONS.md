@@ -21,3 +21,6 @@
 - Proxy rule is added to prompts only in question mode, so launch-mode prompts are byte-for-byte what they were.
 - HTML `required` attributes were removed from the launch fields (hidden question fields would block the form); required fields are checked in main.js for both modes.
 - Question-mode cost modal says up to ~40 searches / about $1-2 (3-5 lenses), still with the hard cap of 50.
+- Step 3c: S0b runs in both modes right after S0. Added lens ids are assigned by code (Q{n+1} in question mode, L8 in launch mode); the model's dimension must be one of the 9 checklist names or the lens is dropped. If S0b fails the run continues with S0's lenses and shows the error.
+- Concrete-answer rule applies to L5 and to any lens whose coverage dimension is offering/pricing/experience-format, or whose title/question matches price/menu/format/packaging/features words (heuristic). The `estimate` field is offered on those lenses in both modes; only question mode's S6 uses estimates.
+- Cost modal text is one message for both modes (up to ~50 searches hard cap, up to ~70 model calls, about $1-4) since either mode can reach 8 lenses.

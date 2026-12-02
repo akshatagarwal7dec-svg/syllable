@@ -111,9 +111,7 @@ form.addEventListener("submit", async (e) => {
   // human-in-the-loop: nothing is spent until the user confirms
   const ok = await askModal({
     title: "Confirm live run",
-    body: input.mode === "question"
-      ? "This run makes real, paid API calls: up to ~40 web searches (hard cap 50, it asks before going further) plus about 40 model calls, about $1–2. Nothing is spent until you confirm."
-      : "This run makes real, paid API calls: up to ~50 web searches (hard cap 50, it asks before going further) plus about 50 model calls, about $1–3. Nothing is spent until you confirm.",
+    body: "This run makes real, paid API calls: up to ~50 web searches (hard cap 50; it asks before going further) plus up to ~70 model calls across up to 8 lenses, about $1–4. Nothing is spent until you confirm.",
     yes: "Spend and run",
     no: "Cancel",
   });

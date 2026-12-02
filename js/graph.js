@@ -1,8 +1,8 @@
 // Live harness step graph. Columns = stages, rows = lenses. Repair nodes show up as dashed branches.
 import { lensesOf } from "./prompts.js";
 
-const STAGES = ["Scope", "Research", "Ledger", "Check", "Devil", "Repair", "Score", "Verdict"];
-const STAGE_LABEL = { Devil: "Devil's advocate" };
+const STAGES = ["Scope", "Coverage", "Research", "Ledger", "Check", "Devil", "Repair", "Score", "Verdict"];
+const STAGE_LABEL = { Devil: "Devil's advocate", Coverage: "Coverage check" };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);

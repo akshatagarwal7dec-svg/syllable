@@ -22,8 +22,30 @@ const JSON_ONLY = "Output only the JSON asked for, with no prose around it and n
 
 const PROXY_RULE = `Proxy rule: if direct data is not found, say so explicitly in "not found". A proxy estimate is allowed only as type INFERENCE, built from verified evidence, with the method stated in one line, plus conditions and breaksIf. Never present an estimate as a FACT.`;
 
+const CONCRETE_RULE = `Concrete-answer rule: each option must be concrete: named items or features, prices in local currency, and the evidence-based reason. Every price must appear in a cited source text (put it in "numbers" exactly as written there) or the option must be type INFERENCE with the price in "estimate" and its method in one line. Preferences must come from evidence about the chosen market, never from stereotypes about religion, caste, gender or similar traits.`;
+
+export const COVERAGE_DIMENSIONS = [
+  "demand",
+  "customers & preferences",
+  "offering",
+  "pricing",
+  "experience/format",
+  "location/channel",
+  "unit economics/break-even",
+  "marketing",
+  "risks & licences/regulation",
+];
+
+// offering / pricing / format lenses must give concrete answers
+export function isConcreteLens(lens) {
+  if (!lens) return false;
+  if (lens.id === "L5") return true;
+  if (["offering", "pricing", "experience/format"].includes(lens.dimension)) return true;
+  return /\b(price|prices|pricing|menu|offering|product mix|assortment|format|ambience|packaging|features)\b/i.test(`${lens.name || ""} ${lens.question || ""}`);
+}
+
 const isQ = (scope) => scope?.mode === "question";
-const rules = (scope) => (isQ(scope) ? `${RULES}\n- ${PROXY_RULE}` : RULES);
+const rules = (scope, lens) => [RULES, isQ(scope) ? `- ${PROXY_RULE}` : "", isConcreteLens(lens) ? `- ${CONCRETE_RULE}` : ""].filter(Boolean).join("\n");
 
 // what is being researched, in one block (launch product or free question)
 function subjectLine(scope) {
@@ -64,7 +86,7 @@ Return this JSON:
 // ---------- S1 Advocate research (web search) ----------
 export function researchPrompt(scope, lens, question, extra = "") {
   return {
-    system: `You are a ${isQ(scope) ? "researcher" : "launch researcher"} with a web search tool. ${rules(scope)}`,
+    system: `You are a ${isQ(scope) ? "researcher" : "launch researcher"} with a web search tool. ${rules(scope, lens)}`,
     user: `${subjectLine(scope)}
 Assumptions: ${(scope.assumptions || []).join("; ") || "none stated"}
 
@@ -83,7 +105,7 @@ export function structurePrompt(scope, lens, question, evidence) {
     sources: e.citations.map((c) => ({ domain: c.domain, cited_text: c.cited_text })),
   }));
   return {
-    system: `You structure research evidence into options. ${rules(scope)}\n${JSON_ONLY}`,
+    system: `You structure research evidence into options. ${rules(scope, lens)}\n${JSON_ONLY}`,
     user: `${subjectLine(scope)}
 Lens ${lens.id}: ${lens.name}. ${lens.asks}
 Question: ${question}
@@ -96,14 +118,14 @@ ${isQ(scope) ? 'Produce 1 to 3 findings (do not pad to 3; fewer is fine when the
 - type: FACT = measured or official data; BELIEF = what customers or commentators say; INFERENCE = your reasoning from the evidence (still list the evidenceIds of its inputs).
 - "conditions" (holds if ...) and "breaksIf" (fails if ...) are mandatory and must be specific.
 - "numbers" may contain key figures only if each one appears in a cited_text above; otherwise leave it empty.
-- No protected traits (gender, caste, religion, race, age, disability) in any segment or option.${isQ(scope) ? `\n- "estimate" is allowed only on an INFERENCE finding, built from the verified evidence above; otherwise null. Never put an estimate on a FACT.` : ""}
+- No protected traits (gender, caste, religion, race, age, disability) in any segment or option.${isQ(scope) || isConcreteLens(lens) ? `\n- "estimate" is allowed only on an INFERENCE finding, built from the verified evidence above; otherwise null. Never put an estimate on a FACT.` : ""}
 
 Return this JSON:
 {"lens":"${lens.id}","options":[
   {"title":"", "summary":"1-2 lines", "type":"FACT|BELIEF|INFERENCE",
    "claims":[{"text":"", "evidenceIds":["${lens.id}-E1"]}],
    "conditions":["holds if ..."], "breaksIf":["fails if ..."],
-   "numbers":{"key figure name":"value as written in the source"}${isQ(scope) ? `,
+   "numbers":{"key figure name":"value as written in the source"}${isQ(scope) || isConcreteLens(lens) ? `,
    "estimate":null or {"value":"","range":"","method":"one line: how it is built from the evidence"}` : ""}}],
  "notFound":["what could not be found"]}`,
   };
@@ -237,4 +259,27 @@ Return this JSON:
 // lens list for a run (old saved runs have no lensList and used the 7 launch lenses)
 export function lensesOf(run) {
   return run.lensList ?? LENSES;
+}
+
+// ---------- S0b Coverage check ----------
+export function coveragePrompt(input, scope, lensList, maxAdd) {
+  const subject = isQ(scope)
+    ? `Research question: ${input.question}\nContext: ${input.context || "not given"}\nDecision it informs: ${input.decision || "not given"}`
+    : `Product: ${input.name} (${input.description}) for ${input.country}. Price idea: ${input.price || "not given"}. Budget: ${input.budget || "not given"}.`;
+  return {
+    system: `You check whether a research plan covers a whole decision. ${RULES}\n${JSON_ONLY}`,
+    user: `${subject}
+
+Current research lenses:
+${lensList.map((l) => `- ${l.id} ${l.name}: ${l.question}`).join("\n")}
+
+Checklist of decision dimensions: ${COVERAGE_DIMENSIONS.join("; ")}.
+Customer dimensions are defined by need, occasion or behaviour, never by identity.
+
+1. "covered": the checklist dimensions that the current lenses already cover.
+2. "added": new lenses for dimensions that matter to this decision but are NOT covered. At most ${maxAdd}. Each needs a short title, a specific searchable question, and the dimension (exactly one of the checklist names). Add nothing if coverage is already enough.
+
+Return this JSON:
+{"covered":["dimension"],"added":[{"title":"","question":"","dimension":""}]}`,
+  };
 }

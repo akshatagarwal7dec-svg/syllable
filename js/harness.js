@@ -1,7 +1,7 @@
 // Orchestrator. S0 scope, S1 research, S1b ledger, S1c structure, S2 check, S2b support, S3 source tags,
 // S4 devil's advocate, S4b repair, S5 scoring, S6 verdict. Every model call does one narrow job.
 import {
-  MODELS, LENSES, scopePrompt, scopeQuestionPrompt, verdictQuestionPrompt, researchPrompt, structurePrompt, supportPrompt, tagPrompt,
+  MODELS, LENSES, COVERAGE_DIMENSIONS, coveragePrompt, scopePrompt, scopeQuestionPrompt, verdictQuestionPrompt, researchPrompt, structurePrompt, supportPrompt, tagPrompt,
   devilSearchPrompt, devilStructurePrompt, verdictPrompt,
 } from "./prompts.js";
 import { buildEvidence } from "./ledger.js";
@@ -160,6 +160,7 @@ export async function runResearch(input, hooks = {}) {
     for (const n of run.graph) if (n.lens === lensId && n.status === "queued") { n.status = "failed"; n.endedAt = iso(); }
   };
   addNode("scope", "Scope", "");
+  addNode("coverage", "Coverage", "");
   addNode("verdict", "Verdict", "");
 
   // ----- search budget guardrail (hard cap, asks a human before going further) -----
@@ -303,16 +304,50 @@ export async function runResearch(input, hooks = {}) {
   if (!Array.isArray(scope.assumptions)) scope.assumptions = [];
   run.scope = scope;
   run.lensList = lensList;
-  for (const l of lensList) {
+  const registerLens = (l) => {
     run.lenses[l.id] = { options: [], devil: null, repair: null, status: "pending", notFound: [], note: "" };
     addNode(`${l.id}-research`, "Research", l.id);
     addNode(`${l.id}-ledger`, "Ledger", l.id);
     addNode(`${l.id}-check`, "Check", l.id);
     addNode(`${l.id}-devil`, "Devil", l.id);
     addNode(`${l.id}-score`, "Score", l.id);
-  }
+  };
+  lensList.forEach(registerLens);
   setNode("scope", "done", true);
   trace(`S0 done: ${scope.assumptions.length} assumptions, ${lensList.length} lenses`);
+
+  // ===== S0b coverage check (Sonnet, no tools): add lenses for uncovered decision dimensions =====
+  const maxAdd = isQuestion ? 8 - lensList.length : 1; // question mode max 8 lenses in total; launch keeps 7 and may add 1
+  run.coverage = { covered: [], added: [] };
+  setNode("coverage", "running");
+  if (maxAdd <= 0) {
+    trace("S0b coverage check skipped: the lens limit is already reached");
+    setNode("coverage", "done", true);
+  } else {
+    try {
+      trace("S0b coverage check: does the lens list cover the whole decision?");
+      const out = await jsonCall({ model: MODELS.sonnet, ...coveragePrompt(input, scope, lensList, maxAdd), max_tokens: 1500 }, trace, "S0b");
+      run.coverage.covered = (Array.isArray(out?.covered) ? out.covered : []).map(String).filter((d) => COVERAGE_DIMENSIONS.includes(d));
+      const raw = (Array.isArray(out?.added) ? out.added : []).filter((a) => a && String(a.question || "").trim() && COVERAGE_DIMENSIONS.includes(a.dimension));
+      if (raw.length > maxAdd) trace(`S0b: ${raw.length - maxAdd} extra lenses dropped (limit)`);
+      const prefix = isQuestion ? "Q" : "L";
+      for (const a of raw.slice(0, maxAdd)) {
+        // ids are assigned by code, never by the model
+        const id = `${prefix}${lensList.length + 1}`;
+        const lens = { id, name: String(a.title || a.dimension), asks: String(a.question), question: String(a.question), addedBy: "coverage", dimension: a.dimension };
+        lensList.push(lens);
+        registerLens(lens);
+        run.coverage.added.push(id);
+      }
+      run.lensList = lensList;
+      trace(`S0b done: ${run.coverage.covered.length} dimensions covered, ${run.coverage.added.length} lenses added`);
+      setNode("coverage", "done", true);
+    } catch (e) {
+      run.coverage.error = e.message;
+      trace(`S0b coverage check FAILED (${e.message}); continuing with the existing lenses`);
+      setNode("coverage", "failed", true);
+    }
+  }
 
   // ===== Phase A: S1, S1b, S1c, S2, S2b per lens =====
   const phaseA = (lens) => async () => {
