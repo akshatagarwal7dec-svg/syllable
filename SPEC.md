@@ -24,6 +24,10 @@
 
 **One line:** Name a product. Get a researched launch plan where every recommendation shows its receipts, its conditions, and the case against it.
 
+**Modes:** The same harness runs in two modes.
+1. **Launch a product** (default): the 7 fixed launch lenses below.
+2. **Research a question:** the user asks any research question (e.g. "What share of Indian households buy scented candles?"). S0 splits it into 3–5 sub-question lenses and the same S1–S6 pipeline answers them. Where direct data does not exist, the harness says so and may give a clearly labelled proxy estimate (type INFERENCE only, method stated, conditions + breaksIf).
+
 **Problem:** Founders launch on gut feel or on AI answers they cannot check. AI tools sound confident, mix facts with opinions, hide their assumptions ("all else equal"), and rarely argue against themselves.
 
 **Who:** First-time founders, D2C sellers, students and small businesses deciding where to sell, whom to target, how to position, what to charge and how to market.
@@ -43,12 +47,17 @@
 ## 2. User flow
 
 1. User opens the site. They see the dashboard of a **saved demo run** (clearly labelled "Saved run · <timestamp>").
-2. User fills the input form:
+2. User picks a mode with the toggle at the top of the form: "Launch a product" | "Research a question". Launch mode fields:
    - Product name (required)
    - Product description (required, 1–3 lines)
    - Target market country (required, default India)
    - Price idea (optional)
    - Monthly marketing budget (optional)
+
+   Question mode fields:
+   - Question (required)
+   - Context / country (optional)
+   - What decision will this inform? (optional)
 3. User clicks **Run live**. An in-page modal (not `window.confirm`) shows the estimated cost ("up to ~50 web searches + model calls, about $1–3") and asks to confirm. This is the human-in-the-loop guardrail for spending money.
 4. The **Harness** tab shows the live step graph while the run proceeds.
 5. When done, the **Dashboard** tab shows the results. The run is saved to `localStorage` and can be downloaded as JSON.
@@ -120,6 +129,14 @@ Concurrency: run lenses with at most 3 calls in flight. Retry a failed call once
 | L5 | Pricing | 3 price strategies with actual numbers and competitor price anchors |
 | L6 | Marketing playbook | 3 tactics with first-week actions and rough cost |
 | L7 | Risks & regulation | 3 risks (legal, compliance, operational, market) with mitigations |
+
+### Question mode (dynamic lenses)
+The pipeline iterates over a lens list stored in the Run (`run.lensList`, `run.mode`), never over hard-coded L1–L7.
+- Launch mode: the 7 fixed lenses above.
+- Question mode: S0 (Sonnet, no tools) returns 3–5 lenses (max 5) as `{title, question}`; code assigns the ids `Q1`..`Qn`. Each lens covers a distinct sub-question that needs its own research.
+- S1–S5 are unchanged. In question mode each lens returns **1 to 3 findings** (not forced to 3).
+- **Proxy rule** (in the prompts): if direct data is not found, say so explicitly in `notFound`. A proxy estimate is allowed only as type INFERENCE, built from verified evidence, with the method stated in one line, plus conditions and breaksIf. Never present an estimate as FACT. A finding may carry `estimate: {value, range, method}`; code flags an estimate that is not INFERENCE or has no method.
+- S6 in question mode returns `{call:"ANSWERED|PARTIAL|NOT FOUND", headline, estimate:{value, range, method, findingRefs}|null, nextActions, tripwires, unverified}`. ANSWERED = verified direct data answers it; PARTIAL = only part, or only a proxy; NOT FOUND = nothing usable. Code validates every `findingRef` as in launch mode, and drops an estimate that is not backed by at least one INFERENCE finding.
 
 ### S0 · Scope (Sonnet, no tools)
 Input: the form. Output JSON:
@@ -259,10 +276,11 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
 **Tabs:** Dashboard · Harness · Receipts
 
 **Dashboard:**
-1. Hero: call badge (GO / WAIT / PIVOT), headline, product name, "Saved run · time" or "Live run · time".
+0. Form: a mode toggle ("Launch a product" | "Research a question") above the fields; the fields change with the mode.
+1. Hero: call badge (GO / WAIT / PIVOT in launch mode; ANSWERED / PARTIAL / NOT FOUND in question mode, plus the labelled estimate with its range and method when there is one), headline, product name, "Saved run · time" or "Live run · time".
 2. Stat tiles row: Findings · Verified · Beliefs · Possible conflicts · Load-bearing sources · Searches used.
 3. Process strip: `Research + Devil's advocate + Receipts = Decision`.
-4. Sections `01` to `07`, one per lens, each with up to 3 option cards:
+4. Sections numbered from the lens list (`01`–`07` in launch mode, `01`–`05` at most in question mode), one per lens, each with up to 3 option cards:
    - title, summary, type badge (FACT / BELIEF / INFERENCE), confidence meter (0–100)
    - status chips (Verified, Single-source, Unverified, Stale, Load-bearing, Survived devil's advocate / Weakened / Fell → Repaired)
    - "Holds if" list and "Breaks if" list
