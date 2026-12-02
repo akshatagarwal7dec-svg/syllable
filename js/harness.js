@@ -1,12 +1,21 @@
-// Orchestrator. Stages S0, S1, S1b, S1c, S2 (Step 2). Every model call does one narrow job.
-import { MODELS, LENSES, scopePrompt, researchPrompt, structurePrompt } from "./prompts.js";
+// Orchestrator. S0 scope, S1 research, S1b ledger, S1c structure, S2 check, S2b support, S3 source tags,
+// S4 devil's advocate, S4b repair, S5 scoring, S6 verdict. Every model call does one narrow job.
+import {
+  MODELS, LENSES, scopePrompt, researchPrompt, structurePrompt, supportPrompt, tagPrompt,
+  devilSearchPrompt, devilStructurePrompt, verdictPrompt,
+} from "./prompts.js";
 import { buildEvidence } from "./ledger.js";
-import { checkOption } from "./checker.js";
+import { checkOption, checkClaim } from "./checker.js";
+import { scoreLens, provisionalTop, activeOptions } from "./scoring.js";
 
 const MAX_IN_FLIGHT = 3;
 const WEB_SEARCH = "web_search_20250305";
+const SEARCH_CAP = 50;
+const SEARCH_EXTRA = 20;
+const REPAIR_MIN_CONFIDENCE = 50;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const iso = () => new Date().toISOString();
 
 async function callClaude(body) {
   const r = await fetch("/api/claude", {
@@ -73,27 +82,6 @@ async function jsonCall({ model, system, user, max_tokens }, trace, label) {
   }
 }
 
-// web search call; continues if the API pauses a long turn (max 2 continuations)
-async function searchCall({ system, user, maxUses }, trace, label) {
-  const tools = [{ type: WEB_SEARCH, name: "web_search", max_uses: maxUses }];
-  let messages = [{ role: "user", content: user }];
-  const blocks = [];
-  let searches = 0;
-  for (let i = 0; i < 3; i++) {
-    const data = await withRetry(
-      () => callClaude({ model: MODELS.sonnet, system, messages, max_tokens: 4000, tools }),
-      trace,
-      label
-    );
-    searches += data.usage?.server_tool_use?.web_search_requests || 0;
-    blocks.push(...(data.content || []));
-    if (data.stop_reason !== "pause_turn") break;
-    trace?.(`${label}: turn paused by API, continuing`);
-    messages = [{ role: "user", content: user }, { role: "assistant", content: blocks }];
-  }
-  return { content: blocks, searches };
-}
-
 // run tasks with at most `limit` in flight
 async function pool(tasks, limit) {
   let next = 0;
@@ -106,10 +94,20 @@ async function pool(tasks, limit) {
   await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
 }
 
+// ---------- source tags (S3, code part) ----------
+const OFFICIAL_TLD = /(\.gov|\.gov\.in|\.nic\.in|\.edu|\.ac\.in)$/;
+const OFFICIAL_SELLER_DOCS = /^(sell|seller|sellers|help|support|partners|supplier|suppliers)\./;
+export function codeTag(domain) {
+  if (OFFICIAL_TLD.test(domain)) return { tag: "official", reason: "Government or academic domain (rule-based)." };
+  if (OFFICIAL_SELLER_DOCS.test(domain)) return { tag: "official", reason: "Marketplace seller/help documentation about its own terms (rule-based)." };
+  return null;
+}
+
 export function computeStats(run) {
   const s = { findings: 0, verified: 0, singleSource: 0, unverified: 0, beliefs: 0, conflicts: 0, loadBearing: 0, searches: run.stats.searches };
-  for (const l of Object.values(run.lenses)) {
-    for (const o of l.options || []) {
+  const lb = new Set();
+  for (const L of Object.values(run.lenses)) {
+    for (const o of activeOptions(L)) {
       for (const c of o.claims) {
         s.findings++;
         if (c.status === "VERIFIED") s.verified++;
@@ -117,18 +115,21 @@ export function computeStats(run) {
         else s.unverified++;
         if (o.type === "BELIEF") s.beliefs++;
       }
+      (o.loadBearing || []).forEach((d) => lb.add(d));
     }
+    if (L.devil && !L.devil.error && (L.devil.verdict === "weakened" || L.devil.verdict === "falls")) s.conflicts++;
   }
+  s.loadBearing = lb.size;
   return s;
 }
 
-// hooks: { trace(msg), update(run) }
+// hooks: { trace(msg), update(run), confirmMore(searchesUsed) -> Promise<boolean> }
 export async function runResearch(input, hooks = {}) {
   const trace = hooks.trace || (() => {});
-  const update = hooks.update || (() => {});
+  const notify = hooks.update || (() => {});
   const run = {
     id: "run-" + Date.now().toString(36),
-    createdAt: new Date().toISOString(),
+    createdAt: iso(),
     input,
     scope: null,
     ledger: [],
@@ -138,74 +139,390 @@ export async function runResearch(input, hooks = {}) {
     stats: { findings: 0, verified: 0, singleSource: 0, unverified: 0, beliefs: 0, conflicts: 0, loadBearing: 0, searches: 0 },
     graph: [],
   };
+  const update = () => notify(run);
   for (const l of LENSES) run.lenses[l.id] = { options: [], devil: null, repair: null, status: "pending", notFound: [], note: "" };
 
-  // S0 scope
+  // ----- graph -----
+  const addNode = (id, stage, lens, status = "queued") => {
+    run.graph.push({ id, stage, lens, status, startedAt: null, endedAt: null });
+  };
+  const setNode = (id, status, end = false) => {
+    const n = run.graph.find((x) => x.id === id);
+    if (!n) return;
+    if (!n.startedAt && status !== "queued") n.startedAt = iso();
+    if (end) n.endedAt = iso();
+    n.status = status;
+    update();
+  };
+  const failRest = (lensId) => {
+    for (const n of run.graph) if (n.lens === lensId && n.status === "queued") { n.status = "failed"; n.endedAt = iso(); }
+  };
+  addNode("scope", "Scope", "");
+  for (const l of LENSES) {
+    addNode(`${l.id}-research`, "Research", l.id);
+    addNode(`${l.id}-ledger`, "Ledger", l.id);
+    addNode(`${l.id}-check`, "Check", l.id);
+    addNode(`${l.id}-devil`, "Devil", l.id);
+    addNode(`${l.id}-score`, "Score", l.id);
+  }
+  addNode("verdict", "Verdict", "");
+
+  // ----- search budget guardrail (hard cap, asks a human before going further) -----
+  const budget = { cap: SEARCH_CAP, reserved: 0, asking: null, stopped: false };
+  async function reserve(n) {
+    for (;;) {
+      if (budget.stopped) throw new Error("Stopped: search budget reached and not extended");
+      if (run.stats.searches + budget.reserved + n <= budget.cap) {
+        budget.reserved += n;
+        return;
+      }
+      if (!budget.asking) {
+        trace(`Search budget reached (${run.stats.searches} used of ${budget.cap}). Waiting for a human.`);
+        budget.asking = Promise.resolve(hooks.confirmMore ? hooks.confirmMore(run.stats.searches) : false).then((ok) => {
+          budget.asking = null;
+          if (ok) {
+            budget.cap += SEARCH_EXTRA;
+            trace(`Budget extended by ${SEARCH_EXTRA} searches`);
+          } else budget.stopped = true;
+        });
+      }
+      await budget.asking;
+    }
+  }
+
+  // web search call; continues if the API pauses a long turn (max 2 continuations)
+  async function searchCall({ system, user, maxUses }, label) {
+    await reserve(maxUses);
+    const tools = [{ type: WEB_SEARCH, name: "web_search", max_uses: maxUses }];
+    let messages = [{ role: "user", content: user }];
+    const blocks = [];
+    let searches = 0;
+    try {
+      for (let i = 0; i < 3; i++) {
+        const data = await withRetry(() => callClaude({ model: MODELS.sonnet, system, messages, max_tokens: 4000, tools }), trace, label);
+        searches += data.usage?.server_tool_use?.web_search_requests || 0;
+        blocks.push(...(data.content || []));
+        if (data.stop_reason !== "pause_turn") break;
+        trace(`${label}: turn paused by API, continuing`);
+        messages = [{ role: "user", content: user }, { role: "assistant", content: blocks }];
+      }
+    } finally {
+      budget.reserved -= maxUses;
+      run.stats.searches += searches;
+    }
+    return { content: blocks, searches };
+  }
+
+  // ----- S2b support check (Haiku, one call per lens set of options) -----
+  async function supportCheck(lensId, options, label) {
+    const byId = new Map(run.ledger.filter((e) => e.lens === lensId).map((e) => [e.id, e]));
+    const items = [];
+    options.forEach((o, oi) =>
+      o.claims.forEach((c, ci) => {
+        if (c.status.startsWith("UNVERIFIED")) {
+          c.support = "unsupported";
+          c.supportReason = "No valid receipt, so nothing to check.";
+          return;
+        }
+        const quotes = c.evidenceIds.flatMap((id) => (byId.get(id)?.citations || []).map((x) => x.cited_text));
+        items.push({ key: `${oi}.${ci}`, claim: c.text, cited_texts: quotes });
+      })
+    );
+    if (!items.length) return;
+    try {
+      const out = await jsonCall({ model: MODELS.haiku, ...supportPrompt(items), max_tokens: 3000 }, trace, label);
+      const res = new Map((out?.results || []).map((r) => [String(r.key), r]));
+      for (const it of items) {
+        const [oi, ci] = it.key.split(".").map(Number);
+        const r = res.get(it.key);
+        const c = options[oi].claims[ci];
+        if (r && ["supported", "partial", "unsupported"].includes(r.support)) {
+          c.support = r.support;
+          c.supportReason = String(r.reason || "");
+        } else {
+          c.support = null;
+          c.supportReason = "Support check returned no verdict for this claim.";
+        }
+      }
+    } catch (e) {
+      trace(`${label}: support check failed (${e.message}); claims shown as not checked`);
+      for (const it of items) {
+        const [oi, ci] = it.key.split(".").map(Number);
+        options[oi].claims[ci].support = null;
+        options[oi].claims[ci].supportReason = "Support check failed; not checked.";
+      }
+    }
+  }
+
+  // ----- S3 source tags: code first, Haiku for the rest (one batched call) -----
+  async function tagSources(label) {
+    const seen = new Map();
+    for (const e of run.ledger) for (const c of e.citations) if (!seen.has(c.domain)) seen.set(c.domain, c);
+    const todo = [];
+    for (const [domain, c] of seen) {
+      if (run.sources[domain]) continue;
+      const t = codeTag(domain);
+      if (t) run.sources[domain] = t;
+      else todo.push({ domain, sample_title: c.title, sample_url: c.url });
+    }
+    if (!todo.length) return;
+    try {
+      const out = await jsonCall({ model: MODELS.haiku, ...tagPrompt(todo), max_tokens: 3000 }, trace, label);
+      const ok = ["independent", "vendor", "affiliate", "forum", "unknown"];
+      const res = new Map((out?.results || []).map((r) => [r.domain, r]));
+      for (const t of todo) {
+        const r = res.get(t.domain);
+        run.sources[t.domain] = r && ok.includes(r.tag) ? { tag: r.tag, reason: String(r.reason || "") } : { tag: "unknown", reason: "Not tagged." };
+      }
+    } catch (e) {
+      trace(`${label}: source tagging failed (${e.message}); domains shown as unknown`);
+      for (const t of todo) run.sources[t.domain] = { tag: "unknown", reason: "Tagging failed." };
+    }
+    trace(`${label}: ${todo.length} domains tagged`);
+  }
+
+  // ===== S0 scope =====
   trace("S0 scope: asking Sonnet for assumptions and one question per lens");
-  const p0 = scopePrompt(input);
-  const scope = await jsonCall({ model: MODELS.sonnet, ...p0, max_tokens: 1500 }, trace, "S0");
-  const missing = LENSES.filter((l) => !scope?.lensQuestions?.[l.id]);
-  if (missing.length) throw new Error(`S0 scope did not return questions for: ${missing.map((l) => l.id).join(", ")}`);
+  setNode("scope", "running");
+  let scope;
+  try {
+    scope = await jsonCall({ model: MODELS.sonnet, ...scopePrompt(input), max_tokens: 1500 }, trace, "S0");
+    const missing = LENSES.filter((l) => !scope?.lensQuestions?.[l.id]);
+    if (missing.length) throw new Error(`S0 scope did not return questions for: ${missing.map((l) => l.id).join(", ")}`);
+  } catch (e) {
+    setNode("scope", "failed", true);
+    throw e;
+  }
   if (!Array.isArray(scope.assumptions)) scope.assumptions = [];
   run.scope = scope;
+  setNode("scope", "done", true);
   trace(`S0 done: ${scope.assumptions.length} assumptions`);
-  update(run);
 
-  const lensTask = (lens) => async () => {
+  // ===== Phase A: S1, S1b, S1c, S2, S2b per lens =====
+  const phaseA = (lens) => async () => {
     const L = run.lenses[lens.id];
     const question = scope.lensQuestions[lens.id];
     try {
       L.status = "running";
-      update(run);
-
-      // S1 advocate research
+      setNode(`${lens.id}-research`, "running");
       trace(`${lens.id} S1 research: web search (max 4)`);
-      const p1 = researchPrompt(scope, lens, question);
-      const { content, searches } = await searchCall({ ...p1, maxUses: 4 }, trace, `${lens.id} S1`);
-      run.stats.searches += searches;
+      const { content, searches } = await searchCall({ ...researchPrompt(scope, lens, question), maxUses: 4 }, `${lens.id} S1`);
       trace(`${lens.id} S1 done: ${searches} searches`);
+      setNode(`${lens.id}-research`, "done", true);
 
-      // S1b ledger (code)
+      setNode(`${lens.id}-ledger`, "running");
       const evidence = buildEvidence(content, lens.id, "advocate", run.ledger);
       run.ledger.push(...evidence);
       trace(`${lens.id} S1b ledger: ${evidence.length} evidence items with citations`);
       if (evidence.length === 0) {
+        setNode(`${lens.id}-ledger`, "failed", true);
         L.status = "failed";
         L.note = "No cited evidence was returned by web search, so nothing can be verified.";
         trace(`${lens.id} failed: no cited evidence`);
-        update(run);
+        failRest(lens.id);
         return;
       }
+      setNode(`${lens.id}-ledger`, "done", true);
 
-      // S1c structure
+      setNode(`${lens.id}-check`, "running");
       trace(`${lens.id} S1c structure: Sonnet structures the evidence`);
-      const p2 = structurePrompt(scope, lens, question, evidence);
-      const structured = await jsonCall({ model: MODELS.sonnet, ...p2, max_tokens: 3500 }, trace, `${lens.id} S1c`);
+      const structured = await jsonCall({ model: MODELS.sonnet, ...structurePrompt(scope, lens, question, evidence), max_tokens: 3500 }, trace, `${lens.id} S1c`);
       const rawOptions = Array.isArray(structured?.options) ? structured.options : [];
-
-      // S2 receipt check (code)
       L.options = rawOptions.map((o) => checkOption(o, run.ledger, lens.id));
       L.notFound = Array.isArray(structured?.notFound) ? structured.notFound.map(String) : [];
-      L.status = L.options.length ? "ok" : "failed";
-      if (!L.options.length) L.note = "The model returned no options for this lens.";
       const claims = L.options.flatMap((o) => o.claims);
-      const count = (s) => claims.filter((c) => c.status === s).length;
-      trace(
-        `${lens.id} S2 check: ${L.options.length} options, ${claims.length} claims ` +
-          `(${count("VERIFIED")} verified, ${count("SINGLE-SOURCE")} single-source, ${claims.length - count("VERIFIED") - count("SINGLE-SOURCE")} unverified)`
-      );
+      const n = (s) => claims.filter((c) => c.status === s).length;
+      trace(`${lens.id} S2 check: ${L.options.length} options, ${claims.length} claims (${n("VERIFIED")} verified, ${n("SINGLE-SOURCE")} single-source, ${claims.length - n("VERIFIED") - n("SINGLE-SOURCE")} unverified)`);
+      if (!L.options.length) {
+        L.status = "failed";
+        L.note = "The model returned no options for this lens.";
+        setNode(`${lens.id}-check`, "failed", true);
+        failRest(lens.id);
+        return;
+      }
+      await supportCheck(lens.id, L.options, `${lens.id} S2b`);
+      trace(`${lens.id} S2b support check done`);
+      L.status = "ok";
+      setNode(`${lens.id}-check`, "done", true);
     } catch (e) {
       L.status = "failed";
       L.note = e.message;
       trace(`${lens.id} FAILED: ${e.message}`);
+      for (const n of run.graph) if (n.lens === lens.id && n.status === "running") { n.status = "failed"; n.endedAt = iso(); }
+      failRest(lens.id);
     }
     run.stats = computeStats(run);
-    update(run);
+    update();
   };
+  await pool(LENSES.map(phaseA), MAX_IN_FLIGHT);
 
-  await pool(LENSES.map(lensTask), MAX_IN_FLIGHT);
+  // ===== S3 source tags =====
+  trace("S3 source tags");
+  await tagSources("S3");
+  update();
+
+  // ===== Phase C: S4 devil's advocate, S4b repair =====
+  const phaseC = (lens) => async () => {
+    const L = run.lenses[lens.id];
+    if (L.status !== "ok") return;
+    const question = scope.lensQuestions[lens.id];
+    const ledgerOf = () => run.ledger.filter((e) => e.lens === lens.id);
+    setNode(`${lens.id}-devil`, "running");
+    try {
+      const top = provisionalTop(L.options, ledgerOf(), run.sources);
+      const option = L.options[top.index];
+      trace(`${lens.id} S4 devil's advocate: attacking "${option.title}"`);
+      const { content, searches } = await searchCall({ ...devilSearchPrompt(scope, lens, option), maxUses: 2 }, `${lens.id} S4`);
+      const devilEv = buildEvidence(content, lens.id, "devil", run.ledger);
+      run.ledger.push(...devilEv);
+      trace(`${lens.id} S4 done: ${searches} searches, ${devilEv.length} counter-evidence items`);
+
+      let verdict = "holds";
+      let reasons = [];
+      let note = "";
+      let modelVerdict = null;
+      if (devilEv.length === 0) {
+        note = "No cited counter-evidence was found, so the pick stands on the receipts it has.";
+      } else {
+        const s = await jsonCall({ model: MODELS.sonnet, ...devilStructurePrompt(scope, lens, option, devilEv), max_tokens: 2000 }, trace, `${lens.id} S4b-structure`);
+        modelVerdict = s?.verdict;
+        const byId = new Map(ledgerOf().map((e) => [e.id, e]));
+        reasons = (Array.isArray(s?.reasons) ? s.reasons : []).map((r) => checkClaim(r, byId));
+        const valid = reasons.filter((r) => r.status === "VERIFIED" || r.status === "SINGLE-SOURCE");
+        // a devil's claim without receipts does not count: code downgrades the model's verdict
+        if (!valid.length) {
+          verdict = "holds";
+          note = "The counter-arguments had no valid receipts, so they do not count.";
+        } else verdict = ["holds", "weakened", "falls"].includes(modelVerdict) ? modelVerdict : "weakened";
+      }
+      L.devil = { optionTitle: option.title, verdict, modelVerdict, reasons, note };
+      trace(`${lens.id} devil's advocate verdict: ${verdict}`);
+      setNode(`${lens.id}-devil`, "done", true);
+      await tagSources(`${lens.id} S3`);
+
+      // S4b repair branch (max 1)
+      if (verdict === "falls") {
+        run.graph.push({ id: `${lens.id}-repair`, stage: "Repair", lens: lens.id, status: "repair", startedAt: iso(), endedAt: null });
+        update();
+        trace(`${lens.id} S4b repair: the pick fell, re-researching`);
+        L.repair = { options: [], notFound: [], status: "contested", note: "" };
+        try {
+          const extra = `A devil's advocate found these problems with the option "${option.title}":\n${reasons.filter((r) => !r.status.startsWith("UNVERIFIED")).map((r) => "- " + r.text).join("\n")}\nFind better-supported alternatives, or evidence that resolves these problems.\n`;
+          const r1 = await searchCall({ ...researchPrompt(scope, lens, question, extra), maxUses: 2 }, `${lens.id} repair`);
+          const repEv = buildEvidence(r1.content, lens.id, "repair", run.ledger);
+          run.ledger.push(...repEv);
+          trace(`${lens.id} repair: ${r1.searches} searches, ${repEv.length} evidence items`);
+          if (!repEv.length) {
+            L.repair.note = "The repair search returned no cited evidence.";
+          } else {
+            const usable = ledgerOf().filter((e) => e.role !== "devil");
+            const s = await jsonCall({ model: MODELS.sonnet, ...structurePrompt(scope, lens, question, usable), max_tokens: 3500 }, trace, `${lens.id} repair-S1c`);
+            const opts = (Array.isArray(s?.options) ? s.options : []).map((o) => checkOption(o, run.ledger, lens.id));
+            L.repair.options = opts;
+            L.repair.notFound = Array.isArray(s?.notFound) ? s.notFound.map(String) : [];
+            await supportCheck(lens.id, opts, `${lens.id} repair-S2b`);
+            await tagSources(`${lens.id} repair-S3`);
+          }
+        } catch (e) {
+          L.repair.note = `Repair failed: ${e.message}`;
+          trace(`${lens.id} repair FAILED: ${e.message}`);
+        }
+        // the repair holds only if its best option reaches a sane confidence (see DECISIONS.md)
+        if (L.repair.options.length) {
+          scoreLens(run, lens.id);
+          const best = L.repair.options[0];
+          L.repair.status = best.confidence >= REPAIR_MIN_CONFIDENCE ? "repaired" : "contested";
+          if (L.repair.status === "contested") L.repair.note = `Best repaired option scored ${best.confidence}/100, below ${REPAIR_MIN_CONFIDENCE}.`;
+        }
+        L.status = L.repair.status === "repaired" ? "ok" : "contested";
+        const rn = run.graph.find((x) => x.id === `${lens.id}-repair`);
+        rn.endedAt = iso();
+        rn.status = L.repair.options.length || L.repair.status === "repaired" ? "repair" : "failed";
+        trace(`${lens.id} repair result: ${L.status}`);
+      }
+    } catch (e) {
+      L.devil = { error: e.message, verdict: null, reasons: [], note: `Devil's advocate did not complete: ${e.message}` };
+      trace(`${lens.id} devil's advocate FAILED: ${e.message}`);
+      setNode(`${lens.id}-devil`, "failed", true);
+    }
+    run.stats = computeStats(run);
+    update();
+  };
+  await pool(LENSES.map(phaseC), MAX_IN_FLIGHT);
+
+  // ===== S5 scoring + single-point-of-failure (code) =====
+  trace("S5 scoring (code)");
+  for (const lens of LENSES) {
+    const L = run.lenses[lens.id];
+    if (L.options.length) {
+      setNode(`${lens.id}-score`, "running");
+      scoreLens(run, lens.id);
+      setNode(`${lens.id}-score`, "done", true);
+    } else failRest(lens.id);
+  }
+  run.stats = computeStats(run);
+  trace(`S5 done: ${run.stats.loadBearing} load-bearing sources flagged`);
+  update();
+
+  // ===== S6 verdict (scored findings only, no raw web text) =====
+  setNode("verdict", "running");
+  try {
+    const findings = {};
+    const refs = new Set();
+    for (const lens of LENSES) {
+      const L = run.lenses[lens.id];
+      findings[lens.id] = {
+        lens: lens.name,
+        status: L.status,
+        note: L.note || L.repair?.note || "",
+        devilsAdvocate: L.devil && !L.devil.error ? { verdict: L.devil.verdict, attackedOption: L.devil.optionTitle } : "not completed",
+        notFound: L.notFound,
+        options: activeOptions(L).map((o, i) => {
+          const ref = `${lens.id}-O${i + 1}`;
+          refs.add(ref);
+          const count = (s) => o.claims.filter((c) => c.status === s).length;
+          return {
+            ref,
+            title: o.title,
+            summary: o.summary,
+            type: o.type,
+            confidence: o.confidence,
+            holdsIf: o.conditions,
+            breaksIf: o.breaksIf,
+            claims: { verified: count("VERIFIED"), singleSource: count("SINGLE-SOURCE"), unverified: o.claims.length - count("VERIFIED") - count("SINGLE-SOURCE") },
+            flags: o.flags,
+            loadBearingSources: o.loadBearing || [],
+          };
+        }),
+      };
+    }
+    const v = await jsonCall({ model: MODELS.sonnet, ...verdictPrompt(input, scope, findings), max_tokens: 2000 }, trace, "S6");
+    if (!["GO", "WAIT", "PIVOT"].includes(v?.call)) throw new Error("verdict call was not GO, WAIT or PIVOT");
+    const clean = (arr) =>
+      (Array.isArray(arr) ? arr : []).map((x) => {
+        const given = Array.isArray(x?.findingRefs) ? x.findingRefs.map(String) : [];
+        const kept = given.filter((r) => refs.has(r));
+        if (kept.length !== given.length) trace(`S6: dropped invalid findingRefs: ${given.filter((r) => !refs.has(r)).join(", ")}`);
+        return { text: String(x?.text ?? ""), findingRefs: kept };
+      });
+    run.verdict = {
+      call: v.call,
+      headline: String(v.headline ?? ""),
+      nextActions: clean(v.nextActions),
+      tripwires: clean(v.tripwires),
+      unverified: Array.isArray(v.unverified) ? v.unverified.map(String) : [],
+    };
+    setNode("verdict", "done", true);
+    trace(`S6 verdict: ${run.verdict.call}`);
+  } catch (e) {
+    run.verdict = null;
+    run.verdictError = e.message;
+    setNode("verdict", "failed", true);
+    trace(`S6 FAILED: ${e.message}`);
+  }
+
   run.stats = computeStats(run);
   trace(`Done. ${run.stats.findings} claims, ${run.stats.searches} web searches used.`);
-  update(run);
+  update();
   return run;
 }

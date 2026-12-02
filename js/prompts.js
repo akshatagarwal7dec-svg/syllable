@@ -94,3 +94,89 @@ Return this JSON:
  "notFound":["what could not be found"]}`,
   };
 }
+
+// ---------- S2b Support check (Haiku) ----------
+export function supportPrompt(items) {
+  return {
+    system: `You judge whether a claim is supported by the quoted source text. Judge ONLY from the cited_text given; use no outside knowledge. ${JSON_ONLY}`,
+    user: `For each item decide: "supported" (the quotes directly back the claim), "partial" (they back part of it, or only loosely), or "unsupported" (they do not back it). Give a one-line reason.
+
+Items:
+${JSON.stringify(items, null, 1)}
+
+Return this JSON:
+{"results":[{"key":"","support":"supported|partial|unsupported","reason":""}]}`,
+  };
+}
+
+// ---------- S3 Source incentive tags (Haiku) ----------
+export function tagPrompt(domains) {
+  return {
+    system: `You tag web sources by possible incentive. Use cautious wording such as "possible vendor incentive"; never accuse. If you cannot tell, use "unknown". ${JSON_ONLY}`,
+    user: `Tag each domain as one of: independent (news, research, neutral reviewer), vendor (sells or promotes its own product or service), affiliate (earns commission for recommendations), forum (user-generated discussion), unknown. Judge from the domain and the sample page title only.
+
+Domains:
+${JSON.stringify(domains, null, 1)}
+
+Return this JSON:
+{"results":[{"domain":"","tag":"independent|vendor|affiliate|forum|unknown","reason":"one line"}]}`,
+  };
+}
+
+// ---------- S4 Devil's advocate ----------
+export function devilSearchPrompt(scope, lens, option) {
+  return {
+    system: `You are a devil's advocate with a web search tool. Your job is to find evidence AGAINST the option given. ${RULES}`,
+    user: `Product: ${scope.product} (${scope.category}) for the ${scope.market} market.
+Lens: ${lens.name}.
+
+Option under attack: ${option.title}
+Summary: ${option.summary}
+It holds if: ${option.conditions.join("; ")}
+
+Search for evidence AGAINST this option: hidden costs, failures, contradicting data, and better alternatives. Write short factual paragraphs, one point per paragraph, citing sources. Say "not found" if you find no credible counter-evidence. Do not argue without evidence.`,
+  };
+}
+
+export function devilStructurePrompt(scope, lens, option, evidence) {
+  const items = evidence.map((e) => ({
+    id: e.id,
+    text: e.text,
+    sources: e.citations.map((c) => ({ domain: c.domain, cited_text: c.cited_text })),
+  }));
+  return {
+    system: `You judge whether an option survives the case against it. ${RULES}\n${JSON_ONLY}`,
+    user: `Product: ${scope.product} for the ${scope.market} market. Lens: ${lens.name}.
+Option: ${option.title}: ${option.summary}
+It holds if: ${option.conditions.join("; ")}
+It breaks if: ${option.breaksIf.join("; ")}
+
+Counter-evidence (use only this):
+${JSON.stringify(items, null, 1)}
+
+Decide a verdict: "holds" (no credible evidence against it), "weakened" (evidence undermines part of it), "falls" (evidence shows it is not viable under its own conditions). Every reason must list evidenceIds from the counter-evidence above. A reason without evidenceIds does not count.
+
+Return this JSON:
+{"verdict":"holds|weakened|falls","reasons":[{"text":"","evidenceIds":["${lens.id}-E1"]}]}`,
+  };
+}
+
+// ---------- S6 Verdict ----------
+export function verdictPrompt(input, scope, findings) {
+  return {
+    system: `You give a launch verdict from scored findings only. ${RULES}\n${JSON_ONLY}`,
+    user: `Product: ${input.name} (${input.description}) for ${input.country}. Price idea: ${input.price || "not given"}. Budget: ${input.budget || "not given"}.
+Assumptions: ${(scope.assumptions || []).join("; ") || "none"}
+
+Scored findings (the only facts you may use; confidence is 0-100):
+${JSON.stringify(findings, null, 1)}
+
+Give a call: GO (launch now), WAIT (gather something first), or PIVOT (change the plan). Be honest about contested lenses, low confidence, load-bearing sources and unverified items. nextActions and tripwires must reference findings by their ref (e.g. "L3-O1"). A tripwire is "if X happens, revisit Y".
+
+Return this JSON:
+{"call":"GO|WAIT|PIVOT","headline":"one line",
+ "nextActions":[{"text":"","findingRefs":["L3-O1"]}],
+ "tripwires":[{"text":"if X happens, revisit Y","findingRefs":[]}],
+ "unverified":["things we could not verify"]}`,
+  };
+}

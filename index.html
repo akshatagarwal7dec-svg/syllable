@@ -22,24 +22,35 @@
         <label>Monthly marketing budget (optional)<input id="budget"></label>
       </div>
       <button id="run" type="submit">Run live</button>
+      <button id="download" type="button" class="ghost" hidden>Download JSON</button>
       <div id="error" class="err"></div>
     </form>
 
-    <section>
+    <nav class="tabs">
+      <button type="button" class="on" data-tab="dashboard">Dashboard</button>
+      <button type="button" data-tab="harness">Harness</button>
+      <button type="button" data-tab="receipts">Receipts</button>
+    </nav>
+
+    <section id="tab-dashboard" class="panel">
+      <div id="result"><p class="muted">No run yet. Fill in the form and press Run live.</p></div>
+    </section>
+    <section id="tab-harness" class="panel" hidden>
+      <div id="graph"><p class="muted">The live step graph appears here during a run.</p></div>
       <h3>Trace</h3>
       <div id="trace" class="trace muted">Nothing has run yet.</div>
     </section>
-
-    <div id="result"></div>
+    <section id="tab-receipts" class="panel" hidden>
+      <div id="receipts"><p class="muted">No run yet.</p></div>
+    </section>
   </main>
 
   <div id="modal" class="overlay" hidden>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <h3 id="modal-title">Confirm live run</h3>
-      <p>This run makes real, paid API calls: up to ~28 web searches plus model calls, about $1–3.</p>
-      <p class="muted small">Nothing is spent until you confirm.</p>
-      <button id="confirm" type="button">Spend and run</button>
-      <button id="cancel" type="button" class="ghost">Cancel</button>
+      <h3 id="modal-title"></h3>
+      <p id="modal-body"></p>
+      <button id="confirm" type="button"></button>
+      <button id="cancel" type="button" class="ghost"></button>
     </div>
   </div>
 

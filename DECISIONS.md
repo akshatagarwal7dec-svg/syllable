@@ -6,3 +6,11 @@
 - Step 2 stats: findings = number of claims; verified/singleSource/unverified count claims; beliefs = claims inside BELIEF options.
 - Cost modal says "up to ~28 web searches" (7 lenses x max 4) because Step 2 has no devil's advocate yet; the spec's ~50 applies to the full pipeline.
 - Step 2 does not persist runs; saving to localStorage and JSON download are Step 3.
+- Step 3 pipeline order: phase A per lens (S1..S2b), then S3 tags for all domains (one Haiku call; code tags .gov/.edu/.ac.in/.nic.in and sell/help/support subdomains as official), then phase C per lens (S4, S4b), then S5 (code), then S6. New domains from devil/repair evidence get a small extra S3 call.
+- The option attacked by the devil's advocate is the one with the highest provisional score (support + spread + quality, devil neutral at 7).
+- A devil reason counts only if its receipts are valid (VERIFIED or SINGLE-SOURCE). If none count, code sets the verdict to "holds"; otherwise the model's verdict is kept. "falls" therefore always has at least 1 receipt-backed reason.
+- Repair re-structures from advocate + repair evidence (devil evidence is excluded). The repair holds only if its best option scores >= 50/100 (the repaired option gets 10 devil points: attacked and rebuilt, not re-tested); otherwise the lens shows CONTESTED with the repair attempt listed.
+- Single-point-of-failure test runs on the devil-tested option (or the tested repaired option). Load-bearing tile = unique domains flagged.
+- Conflicts tile = lenses where the devil's advocate verdict was weakened or falls (receipt-backed).
+- Search budget reserves each call's max_uses before it starts, so the 50 cap cannot be overshot by parallel calls; extending asks a human via an in-page modal.
+- Runs are saved to localStorage when finished and shown as "Saved run" on the next page open.

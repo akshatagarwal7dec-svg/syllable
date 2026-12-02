@@ -30,7 +30,7 @@ function textHasNumber(text, token) {
   return re.test(normalized);
 }
 
-function checkClaim(claim, byId, now) {
+export function checkClaim(claim, byId, now = Date.now()) {
   const ids = Array.isArray(claim?.evidenceIds) ? claim.evidenceIds.map(String) : [];
   const text = String(claim?.text ?? "");
   const base = { text, evidenceIds: ids, flags: [] };

@@ -1,13 +1,51 @@
-// UI wiring: input form, cost-confirm modal, trace log, rendering.
+// UI wiring: input form, modal confirmations, tabs, trace log, save/load/download.
 import { runResearch } from "./harness.js";
-import { renderRun } from "./dashboard.js";
+import { renderRun, renderReceipts } from "./dashboard.js";
+import { renderGraph } from "./graph.js";
 
-const form = document.getElementById("form");
-const runBtn = document.getElementById("run");
-const modal = document.getElementById("modal");
-const traceEl = document.getElementById("trace");
-const resultEl = document.getElementById("result");
-const errEl = document.getElementById("error");
+const KEY = "launchReceipts.lastRun";
+const $ = (id) => document.getElementById(id);
+const form = $("form");
+const runBtn = $("run");
+const traceEl = $("trace");
+const errEl = $("error");
+const dlBtn = $("download");
+
+let current = null; // the Run being shown
+let label = "Live run";
+let tab = "dashboard";
+
+// ----- modal (in-page, never window.confirm) -----
+function askModal({ title, body, yes, no }) {
+  return new Promise((resolve) => {
+    $("modal-title").textContent = title;
+    $("modal-body").textContent = body;
+    $("confirm").textContent = yes;
+    $("cancel").textContent = no;
+    $("modal").hidden = false;
+    const done = (v) => {
+      $("modal").hidden = true;
+      resolve(v);
+    };
+    $("confirm").onclick = () => done(true);
+    $("cancel").onclick = () => done(false);
+  });
+}
+
+// ----- tabs -----
+function renderActive() {
+  if (!current) return;
+  if (tab === "dashboard") renderRun(current, $("result"), label);
+  else if (tab === "harness") renderGraph(current, $("graph"));
+  else renderReceipts(current, $("receipts"));
+}
+function showTab(name) {
+  tab = name;
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const p of document.querySelectorAll(".panel")) p.hidden = p.id !== "tab-" + name;
+  renderActive();
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 
 function trace(msg) {
   const line = document.createElement("div");
@@ -16,12 +54,43 @@ function trace(msg) {
   traceEl.scrollTop = traceEl.scrollHeight;
 }
 
+// ----- save / load / download -----
+function save(run) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(run));
+  } catch (e) {
+    trace("Could not save the run to localStorage: " + e.message);
+  }
+}
+dlBtn.onclick = () => {
+  if (!current) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(current, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `launch-receipts-${current.id}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+function loadSaved() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    current = JSON.parse(raw);
+    label = "Saved run";
+    dlBtn.hidden = false;
+    renderActive();
+  } catch {
+    /* unreadable saved run: ignore */
+  }
+}
+
 function readInput() {
-  const v = (id) => document.getElementById(id).value.trim();
+  const v = (id) => $(id).value.trim();
   return { name: v("name"), description: v("description"), country: v("country") || "India", price: v("price"), budget: v("budget") };
 }
 
-form.addEventListener("submit", (e) => {
+form.addEventListener("submit", async (e) => {
   e.preventDefault();
   errEl.textContent = "";
   const input = readInput();
@@ -29,25 +98,43 @@ form.addEventListener("submit", (e) => {
     errEl.textContent = "Product name and description are required.";
     return;
   }
-  // human-in-the-loop: nothing is spent until the user confirms in this modal
-  modal.hidden = false;
-  document.getElementById("confirm").onclick = () => {
-    modal.hidden = true;
-    start(input);
-  };
-  document.getElementById("cancel").onclick = () => {
-    modal.hidden = true;
-  };
+  // human-in-the-loop: nothing is spent until the user confirms
+  const ok = await askModal({
+    title: "Confirm live run",
+    body: "This run makes real, paid API calls: up to ~50 web searches (hard cap 50, it asks before going further) plus about 50 model calls, about $1–3. Nothing is spent until you confirm.",
+    yes: "Spend and run",
+    no: "Cancel",
+  });
+  if (ok) start(input);
 });
 
 async function start(input) {
   runBtn.disabled = true;
+  dlBtn.hidden = true;
   traceEl.replaceChildren();
-  resultEl.replaceChildren();
   errEl.textContent = "";
+  label = "Live run";
+  showTab("harness");
   trace("Run started");
   try {
-    await runResearch(input, { trace, update: (run) => renderRun(run, resultEl) });
+    const run = await runResearch(input, {
+      trace,
+      update: (r) => {
+        current = r;
+        renderActive();
+      },
+      confirmMore: (used) =>
+        askModal({
+          title: "Search budget reached",
+          body: `Search budget reached (${used} web searches used). Continue with 20 more?`,
+          yes: "Continue with 20 more",
+          no: "Stop here",
+        }),
+    });
+    current = run;
+    save(run);
+    dlBtn.hidden = false;
+    showTab("dashboard");
   } catch (e) {
     errEl.textContent = "Run failed: " + e.message;
     trace("RUN FAILED: " + e.message);
@@ -55,3 +142,5 @@ async function start(input) {
     runBtn.disabled = false;
   }
 }
+
+loadSaved();
