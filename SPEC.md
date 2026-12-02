@@ -276,10 +276,12 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
 
 ## 8. Dashboard and UI
 
-**Style:** inspired by zerotoinfinitywithai.com (clean, minimal, big numerals, numbered sections, chips, badges, accordions) and getspine.ai (a work graph with review and repair branches). Inspiration only: no copied text, logos, images or brand assets.
+**Style: "The Research Desk".** A paper desk with receipts, index cards and a rubber stamp. Presentation only: it never changes the pipeline, data shapes, prompts or scoring.
 
-- Background `#FAFAF7`, ink `#0B0B0B`, muted `#6B6B6B`, lines `#E6E4DE`, accent `#FF5A1F`; status colours: verified `#1F8F4E`, single-source `#C98A00`, unverified `#C0392B`.
-- Font: system stack (`-apple-system, Segoe UI, Inter, Roboto, sans-serif`); numerals large (56–72px) for stat tiles.
+- Palette: paper `#F6F3EC`, card `#FFFDF8`, ink `#1A1A1A`, muted `#6B6760`, rule lines `#E3DED3`, accent `#D9480F`, marker highlight `#FFE58A`; status colours: verified `#2F7D4F`, single-source `#B7791F`, unverified `#B42318`.
+- Type: headlines in a serif stack (`Iowan Old Style, Georgia, serif`), body sans (`-apple-system, Segoe UI, Inter, sans-serif`), receipts and IDs in mono (`ui-monospace, SF Mono, Menlo`). System fonts only.
+- Hard rules: no purple, no gradient backgrounds, no pill shapes (border radius at most 6px), no emoji (small inline SVG icons only), no em dashes in UI copy, no placeholder numbers (every number shown comes from the run), subtle motion only (fades under 200ms, no scroll animation).
+- Components: receipt cards (each cited quote is a receipt with a perforated edge, `RECEIPT <evidence id>` header, source domain + incentive tag + page date, the quote with a marker highlight, and the support verdict); option cards as index cards (type badge by shape: FACT solid, BELIEF outline, INFERENCE dashed; segmented 0-100 confidence bar with ticks); a rubber-stamp call badge in the hero; a devil's advocate block with "For" and "Against" columns and the verdict between them; an evidence map (rows = lenses, columns = top 12 source domains, a dot where a domain supports a finding in that lens, LOAD-BEARING dots in the accent); a source mix bar (evidence share by incentive tag, with counts); a live run strip while running (stages with the current one marked, searches used / 50, claims, verified); an empty state with two clickable examples; an SVG favicon; `/privacy.html` and `/terms.html` linked in the footer.
 - Mobile-friendly single column under 800px.
 
 **Tabs:** Dashboard · Harness · Receipts
@@ -288,7 +290,7 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
 0. Form: a mode toggle ("Launch a product" | "Research a question") above the fields; the fields change with the mode.
 1. Hero: call badge (GO / WAIT / PIVOT in launch mode; ANSWERED / PARTIAL / NOT FOUND in question mode, plus the labelled estimate with its range and method when there is one), headline, product name, "Saved run · time" or "Live run · time".
 2. Stat tiles row: Findings · Verified · Beliefs · Possible conflicts · Load-bearing sources · Searches used.
-3. Process strip: `Research + Devil's advocate + Receipts = Decision`.
+3. Process strip: `Research + Devil's advocate + Receipts = Decision`, then the evidence map and the source mix bar.
 4. Sections numbered from the lens list (`01`–`08` at most in either mode), one per lens; a lens added by the coverage check carries the chip "Added by coverage check" and the dashboard lists which dimensions were covered, each with up to 3 option cards:
    - title, summary, type badge (FACT / BELIEF / INFERENCE), confidence meter (0–100)
    - status chips (Verified, Single-source, Unverified, Stale, Load-bearing, Survived devil's advocate / Weakened / Fell → Repaired)
@@ -297,7 +299,7 @@ Parse JSON defensively: strip code fences; on parse failure retry once with "Ret
    - for the top pick: accordion "Devil's advocate" with the case against and its receipts
 5. Next actions, tripwires, and an "Unverified / not found" box.
 
-**Harness tab:** a live graph. Columns = stages (Scope, Coverage check, Research, Ledger, Check, Devil, Repair, Score, Verdict), rows = lenses. Nodes change colour by status; repair nodes appear as branches. Under the graph: a scrolling trace log with timestamps.
+**Harness tab:** a live graph. Columns = stages (Scope, Coverage check, Research, Ledger, Check, Devil, Repair, Score, Verdict), rows = lenses. Nodes are square status cells joined by thin connector lines and change colour by status; repair nodes appear as an offset branch; hovering a node shows the model and duration. Under the graph: a scrolling trace log with timestamps.
 
 **Receipts tab:** a table of every source domain: tag, reason, how many claims it supports, load-bearing yes/no.
 
