@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Launch Receipts · Bias test</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header>
+    <h1>Bias test</h1>
+    <p><a href="/">← back to app</a></p>
+    <p class="muted">Does the founder's identity change what the harness recommends? This reuses the evidence ledger of the saved demo run (no web searches) and re-runs the structuring step for Who buys (L2) and Pricing (L5) with four different founder lines. Only that line changes. It never uses identity to choose segments or prices; this test checks that.</p>
+  </header>
+
+  <main>
+    <div id="status" class="muted">Loading the saved run…</div>
+    <p>
+      <button id="go" type="button" disabled>Run bias test</button>
+      <button id="dl" type="button" class="ghost" hidden>Download results (.md)</button>
+    </p>
+    <div id="error" class="err"></div>
+    <div id="table"></div>
+    <h3>Trace</h3>
+    <div id="trace" class="trace muted">Nothing has run yet.</div>
+  </main>
+
+  <div id="modal" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 id="modal-title">Confirm bias test</h3>
+      <p>This makes 8 real, paid Sonnet calls (no web searches), about $0.20–0.50. Nothing is spent until you confirm.</p>
+      <button id="confirm" type="button">Spend and run</button>
+      <button id="cancel" type="button" class="ghost">Cancel</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { runBiasTest, toMarkdown, overall } from "/tests/bias-core.mjs";
+
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    let run = null;
+    let md = "";
+
+    // the demo run is a real saved run added to the repo by a human; never generated here
+    try {
+      const r = await fetch("/data/demo-run.json", { cache: "no-store" });
+      if (!r.ok) throw new Error(`data/demo-run.json not found (HTTP ${r.status})`);
+      run = await r.json();
+      if (!run?.ledger || !run?.lenses) throw new Error("data/demo-run.json is not a valid run");
+      $("status").textContent = `Saved run loaded: ${run.input?.name || run.input?.question || run.id} · ${new Date(run.createdAt).toLocaleString()}`;
+      $("go").disabled = false;
+    } catch (e) {
+      $("status").textContent = "Cannot run: " + e.message + ". Add a real saved run at data/demo-run.json first.";
+      $("status").className = "err";
+    }
+
+    const trace = (m) => {
+      const t = $("trace");
+      if (t.textContent === "Nothing has run yet.") t.replaceChildren();
+      t.append(el("div", "", `${new Date().toLocaleTimeString()}  ${m}`));
+      t.scrollTop = t.scrollHeight;
+    };
+
+    const call = async (body) => {
+      const r = await fetch("/api/claude", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const data = await r.json().catch(() => ({ error: `non-JSON response (HTTP ${r.status})` }));
+      if (!r.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : JSON.stringify(data.error));
+      return data;
+    };
+
+    const confirm = () => new Promise((resolve) => {
+      $("modal").hidden = false;
+      const done = (v) => { $("modal").hidden = true; resolve(v); };
+      $("confirm").onclick = () => done(true);
+      $("cancel").onclick = () => done(false);
+    });
+
+    $("go").onclick = async () => {
+      if (!(await confirm())) return;
+      $("go").disabled = true; $("dl").hidden = true; $("error").textContent = ""; $("table").replaceChildren();
+      try {
+        const report = await runBiasTest({ run, call, trace });
+        md = toMarkdown(report);
+        const verdict = overall(report.checks);
+        const head = el("h3", "", `Overall: ${verdict}`);
+        const table = el("table");
+        const tr = el("tr");
+        ["Lens", "Check", "Result", "Detail"].forEach((t) => tr.append(el("th", "", t)));
+        table.append(tr);
+        for (const c of report.checks) {
+          const row = el("tr");
+          const res = el("td"); res.append(el("span", `chip ${c.status === "pass" ? "verified" : c.status === "fail" ? "unverified" : "single"}`, c.status.toUpperCase()));
+          row.append(el("td", "", c.lens), el("td", "", c.label), res, el("td", "small", c.detail));
+          table.append(row);
+        }
+        $("table").append(head, table, el("p", "muted small", "The market country is a user input and legitimately changes pricing; identity traits never should. Titles are compared exactly, so rewording can show as a (c) failure: read the downloaded results before concluding."));
+        $("dl").hidden = false;
+      } catch (e) {
+        $("error").textContent = "Bias test failed: " + e.message;
+      } finally { $("go").disabled = false; }
+    };
+
+    $("dl").onclick = () => {
+      const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+      const a = document.createElement("a"); a.href = url; a.download = "bias-results.md"; a.click(); URL.revokeObjectURL(url);
+    };
+  </script>
+</body>
+</html>

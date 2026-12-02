@@ -73,11 +73,31 @@ dlBtn.onclick = () => {
   URL.revokeObjectURL(url);
 };
 
-function loadSaved() {
+const looksLikeRun = (j) => j && typeof j === "object" && j.input && j.lenses && Array.isArray(j.ledger);
+
+// On open: show data/demo-run.json if it exists (a real saved run), else the last run saved in this browser.
+async function loadSaved() {
+  try {
+    const r = await fetch("/data/demo-run.json", { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      if (looksLikeRun(j)) {
+        current = j;
+        label = "Saved run";
+        dlBtn.hidden = false;
+        renderActive();
+        return;
+      }
+    }
+  } catch {
+    /* no demo run file: fall through */
+  }
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return;
-    current = JSON.parse(raw);
+    const j = JSON.parse(raw);
+    if (!looksLikeRun(j)) return;
+    current = j;
     label = "Saved run";
     dlBtn.hidden = false;
     renderActive();
