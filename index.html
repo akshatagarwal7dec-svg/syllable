@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Launch Receipts · Step 1 tool test</title>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", Inter, Roboto, sans-serif; background: #FAFAF7; color: #0B0B0B; max-width: 820px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.4rem; }
+    button { font: inherit; padding: .6rem 1rem; margin: 0 .5rem .5rem 0; background: #0B0B0B; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .out { border-top: 1px solid #E6E4DE; margin-top: 1rem; padding-top: 1rem; white-space: pre-wrap; }
+    .cite { border: 1px solid #E6E4DE; border-radius: 6px; padding: .6rem; margin: .5rem 0; background: #fff; font-size: .9rem; }
+    .muted { color: #6B6B6B; }
+    .err { color: #C0392B; }
+  </style>
+</head>
+<body>
+  <h1>Launch Receipts · Step 1 · tool test</h1>
+  <p class="muted">Real calls only. Nothing here is simulated.</p>
+  <button id="web">Web test</button>
+  <button id="search">Search test</button>
+  <div id="out" class="out muted">Press a button.</div>
+
+  <script type="module">
+    const out = document.getElementById("out");
+    const $ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const reset = (msg) => { out.className = "out"; out.replaceChildren($("div", "muted", msg)); };
+
+    document.getElementById("web").onclick = async (ev) => {
+      const btn = ev.target; btn.disabled = true; reset("Calling claude-sonnet-5-5 with web_search (max_uses 3)...");
+      try {
+        const r = await fetch("/api/claude", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "claude-sonnet-5-5",
+            max_tokens: 1500,
+            messages: [{ role: "user", content: "Which online marketplaces in India charge the lowest seller commission for handmade products? Cite sources." }],
+            tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 3 }],
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : JSON.stringify(data.error || data));
+        out.replaceChildren();
+        const searches = data.usage?.server_tool_use?.web_search_requests;
+        out.append($("div", "muted", `Searches used: ${searches ?? "unknown"}`));
+        let n = 0;
+        for (const block of data.content || []) {
+          if (block.type !== "text") continue;
+          out.append($("p", "", block.text));
+          for (const c of block.citations || []) {
+            if (c.type !== "web_search_result_location") continue;
+            n++;
+            const box = $("div", "cite");
+            box.append($("div", "", c.title || "(no title)"));
+            box.append($("div", "muted", c.url));
+            box.append($("div", "", "“" + (c.cited_text || "") + "”"));
+            out.append(box);
+          }
+        }
+        out.append($("div", "muted", `Citations shown: ${n}`));
+      } catch (e) {
+        out.replaceChildren($("div", "err", "Web test failed: " + e.message));
+      } finally { btn.disabled = false; }
+    };
+
+    document.getElementById("search").onclick = async (ev) => {
+      const btn = ev.target; btn.disabled = true; reset("Searching Wikipedia and OpenAlex...");
+      try {
+        out.replaceChildren();
+        for (const source of ["wikipedia", "openalex"]) {
+          const r = await fetch(`/api/search?source=${source}&q=${encodeURIComponent("pricing psychology charm pricing")}&limit=5`);
+          const data = await r.json();
+          out.append($("h3", "", source));
+          if (data.error) out.append($("div", "err", data.error));
+          for (const x of data.results || []) out.append($("div", "", "• " + x.title));
+          if (!data.results?.length && !data.error) out.append($("div", "muted", "no results"));
+        }
+      } catch (e) {
+        out.replaceChildren($("div", "err", "Search test failed: " + e.message));
+      } finally { btn.disabled = false; }
+    };
+  </script>
+</body>
+</html>

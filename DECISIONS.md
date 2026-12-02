@@ -1,0 +1,2 @@
+- vercel.json maxDuration 60 for api/claude.js: the highest value safe on every Vercel plan; one model call per request keeps each request short.
+- api/search.js also exports searchWikipedia/searchOpenAlex so scripts/smoke.mjs can test them without a server or API key.
