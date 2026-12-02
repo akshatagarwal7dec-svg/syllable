@@ -1,7 +1,7 @@
 # Launch Receipts
 
 **LIVE LINK:** https://syllable-kappa.vercel.app
-**DEMO VIDEO:** _(link to be added by the team before 7:00 PM; set to "Anyone with the link: Viewer")_
+**DEMO VIDEO:** https://drive.google.com/file/d/1OTXO1oRXN1xmlX24S04Szq_YD-vQSLBu/view?usp=sharing
 
 > roadtoycmu · RTY Buildathon #2 · **Track 02 · Research** · Team **Syllable**
 
