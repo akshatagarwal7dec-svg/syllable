@@ -1,2 +1,8 @@
 - vercel.json maxDuration 60 for api/claude.js: the highest value safe on every Vercel plan; one model call per request keeps each request short.
 - api/search.js also exports searchWikipedia/searchOpenAlex so scripts/smoke.mjs can test them without a server or API key.
+- vercel.json maxDuration raised to 300 for api/claude.js (per request); fall back to 60 if Vercel rejects it on deploy.
+- Receipt status (VERIFIED / SINGLE-SOURCE) is applied to every claim by distinct-domain count, not only FACT, so every claim shows one of the three statuses; the type badge still shows FACT/BELIEF/INFERENCE.
+- harness.js continues a web-search turn up to 2 times if the API returns stop_reason "pause_turn", and counts searches across continuations.
+- Step 2 stats: findings = number of claims; verified/singleSource/unverified count claims; beliefs = claims inside BELIEF options.
+- Cost modal says "up to ~28 web searches" (7 lenses x max 4) because Step 2 has no devil's advocate yet; the spec's ~50 applies to the full pipeline.
+- Step 2 does not persist runs; saving to localStorage and JSON download are Step 3.
